@@ -478,3 +478,96 @@ h4.dia-turnos { margin: 10px 4px 6px; font-size: 12px; text-transform: uppercase
 .nodo .rac { flex: none; font-size: 13px; font-weight: 700; color: var(--texto-2); white-space: nowrap; }
 .ficha-turno .linea { display: grid; grid-template-columns: 64px 1fr; gap: 8px; font-size: 14px; }
 .ficha-turno .linea .ambar { color: #8A5A00; font-weight: 600; }
+/* ---------- Plazos y barra roja (0.5.5) ---------- */
+.barra-roja { background: var(--error); color: #fff; border-radius: var(--radio); padding: 10px 14px; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
+.barra-roja button { display: block; width: 100%; text-align: left; background: none; border: 0; color: #fff; padding: 5px 0 0; font-weight: 600; text-decoration: underline; }
+.hitos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.hito { background: #fff; border: 1.5px solid var(--linea); border-radius: 10px; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; text-align: center; }
+.hito b { font-size: 13px; }
+.hito .est { font-weight: 700; border-radius: 999px; padding: 1px 8px; margin-top: 2px; }
+.hito.ok .est { background: var(--ok-suave); color: #14532D; }
+.hito.pend .est { background: var(--prov-suave); color: #5C3D08; }
+.hito.vencido { border-color: var(--error); }
+.hito.vencido .est { background: var(--error); color: #fff; }
+.hito.bloq { opacity: .6; border-style: dashed; }
+.hito.bloq .est { background: #EEEAE6; color: var(--texto-2); }
+/* ---------- Hoja de cocina (0.5.5) ---------- */
+.hoja-cocina { background: #fff; border-radius: var(--radio); padding: 16px; font-size: 14px; color: #222; }
+.hc-cab { display: flex; justify-content: space-between; gap: 10px; border-bottom: 2px solid #222; padding-bottom: 8px; margin-bottom: 8px; }
+.hc-t { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #555; }
+.hc-g { font-size: 20px; font-weight: 800; }
+.hc-s, .hc-fecha { font-size: 13px; color: #444; }
+.hc-al { margin: 6px 0 10px; }
+.hc-com { display: inline-block; margin-right: 12px; }
+.hc-dia { margin: 14px 0 6px; font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; border-bottom: 1px solid #999; }
+.hc-serv { border: 1px solid #bbb; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; break-inside: avoid; page-break-inside: avoid; }
+.hc-serv-cab { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.hc-serv-cab b { font-size: 15px; }
+.hc-mod { font-size: 12px; border: 1px solid #999; border-radius: 999px; padding: 0 8px; }
+.hc-linea { margin-top: 4px; }
+.hc-tabla { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.hc-tabla td { border-top: 1px solid #ddd; padding: 4px 4px; vertical-align: top; }
+.hc-curso { width: 70px; color: #555; font-size: 12px; }
+.hc-als { font-size: 12px; color: #8A1C12; width: 38%; }
+.hc-falta { color: #8A1C12; font-weight: 700; }
+.hc-aviso { color: #8A1C12; font-weight: 600; }
+.hc-notas { margin-top: 8px; min-height: 34px; border-top: 1px dashed #aaa; padding-top: 3px; font-size: 12px; color: #777; }
+.hc-pie { margin-top: 12px; font-size: 11px; color: #777; }
+@media print {
+  body.modo-hoja main { padding: 10mm 12mm !important; }
+  body.modo-hoja .hoja-cocina { padding: 0; border-radius: 0; font-size: 11pt; }
+}
+/* ---------- 0.5.6: botón ↻ girando, Platos en árbol, compra imprimible ---------- */
+@keyframes giro { to { transform: rotate(360deg); } }
+#btnRecargar.girando svg { animation: giro .8s linear infinite; }
+#btnRecargar.girando { opacity: .85; }
+.nodo.hoja-plato { min-height: 44px; }
+.nodo.hoja-plato .nodo-tit b { font-weight: 600; font-size: 14px; }
+.hc-compra th { text-align: left; font-size: 11px; color: #555; border-bottom: 1px solid #999; padding: 3px 4px; }
+.hc-compra td { height: 26px; }
+.hc-c { width: 52px; text-align: center; font-size: 16px; }
+.hc-boli { width: 16%; border-left: 1px dotted #bbb; }
+.hc-nota { font-size: 11px; color: #666; }
+.hc-firma { margin-top: 18px; font-size: 12px; color: #333; }
+/* ---------- 0.5.7: botones proporcionados ---------- */
+/* Dentro de las fichas desplegables: bajos, a su ancho y en fila; solo la acción principal rellena. */
+.ficha-turno .btn, .caja-ayuda .btn { min-height: 36px; padding: 6px 14px; font-size: 14px; border-radius: 10px; width: auto; flex: 0 0 auto; }
+.ficha-turno .fila-btns, .caja-ayuda .fila-btns { justify-content: flex-start; gap: 8px; flex-wrap: wrap; }
+.ficha-turno .fila-btns .btn, .caja-ayuda .fila-btns .btn { flex: 0 0 auto; }
+.ficha-turno > .btn { align-self: flex-start; }
+.ficha-turno .btn.sec, .ficha-turno .btn.borde, .caja-ayuda .btn.borde { background: #fff; border: 1.5px solid var(--linea); color: var(--pri); }
+.ficha-turno .btn.peligro { background: #fff; border: 1.5px solid var(--error-suave); color: var(--error); }
+.ficha-turno .acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Pantalla ancha: ningún botón de lado a lado */
+@media (min-width: 700px) {
+  .btn.ancho { width: auto; }
+  .fila-btns .btn { flex: 0 0 auto; }
+  .fila-btns { justify-content: flex-start; }
+  .btn { min-height: 40px; padding: 9px 18px; }
+}
+.cat-acc { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.cat-sel { max-width: 48%; min-height: 36px; padding: 4px 8px; }
+/* ---------- 0.5.9: botones de «Nuevo…» arriba, a su ancho ---------- */
+.btns-arriba { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; margin: 0 0 12px; }
+.btns-arriba .btn { min-height: 36px; padding: 6px 14px; font-size: 14px; border-radius: 10px; width: auto; flex: 0 0 auto; }
+/* ---------- 0.5.10: plazos tocables, buscadores y propuesta de alérgenos ---------- */
+button.hito { font-family: inherit; font-size: 12px; line-height: 1.3; color: inherit; cursor: pointer; min-height: 0; }
+.hito.toca:hover, .hito.abierto { border-color: var(--pri); }
+.hito.abierto { background: var(--pri-suave); }
+.flecha-hito { font-weight: 400; color: var(--texto-2); }
+.panel-hito { background: #fff; border: 1.5px solid var(--linea); border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
+.panel-hito .fila { gap: 8px; }
+.dia-hito { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--texto-2); margin: 8px 2px 2px; }
+.dia-hito:first-child { margin-top: 2px; }
+.panel-hito .nodo.n2 { padding-left: 8px; }
+.lista-bus:empty { display: none; }
+.lista-bus { border: 1.5px solid var(--linea); border-radius: 10px; margin-top: 4px; background: #fff; overflow: hidden; }
+.res-bus { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; text-align: left; background: #fff; border: 0; border-bottom: 1px solid var(--linea); padding: 9px 10px; font: inherit; color: inherit; cursor: pointer; }
+.res-bus:last-child { border-bottom: 0; }
+.res-bus:hover { background: var(--pri-suave); }
+.lista-bus .enlace { padding: 8px 10px; }
+.res-bus.off img { width: 40px; height: 40px; object-fit: contain; border-radius: 6px; flex: 0 0 auto; }
+.res-bus.off { justify-content: flex-start; border: 1px solid var(--linea); border-radius: 10px; margin-bottom: 6px; }
+.prop-al { margin-bottom: 10px; }
+.prop-al .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.prop-al .propuesta { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--linea); font-size: 14px; }
