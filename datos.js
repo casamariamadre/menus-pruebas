@@ -11,11 +11,11 @@
   var VERSION_DATOS = 3;
   var COLECCIONES = [
     'ajustes', 'ingredientes', 'platos', 'menus', 'eventos',
-    'servicios', 'comensales', 'compras', 'extras', 'carteles', 'sugerencias'
+    'servicios', 'comensales', 'compras', 'extras', 'carteles', 'sugerencias', 'turnos'
   ];
   var PREFIJOS_ID = {
     ajustes: 'aj', ingredientes: 'i', platos: 'p', menus: 'm', eventos: 'e',
-    servicios: 's', comensales: 'k', compras: 'c', extras: 'x', carteles: 'cartel', sugerencias: 'g'
+    servicios: 's', comensales: 'k', compras: 'c', extras: 'x', carteles: 'cartel', sugerencias: 'g', turnos: 't'
   };
 
   var AJUSTES_DEFECTO = {
@@ -28,7 +28,8 @@
     'plazo.menu': 'lun',
     'plazo.pedidos': 'lun',
     'plazo.cierre': 'mar',
-    'plazo.margenMinimo': 2
+    'plazo.margenMinimo': 2,
+    'turnos.confirman': 'supervisora'
   };
 
   function prefijo() {
@@ -719,13 +720,15 @@
       return clonar(reg);
     },
 
-    borrar: function (coleccion, id) {
+    /** extra (opcional): campos que se guardan junto con el borrado, en el mismo cambio (p. ej. el motivo). */
+    borrar: function (coleccion, id, extra) {
       validarColeccion(coleccion);
       var lista = D[coleccion];
       var idx = indicePorId(lista, id);
       if (idx < 0) return null;
       var existente = lista[idx];
       var modAnterior = existente.mod || null;
+      if (extra && typeof extra === 'object') Object.keys(extra).forEach(function (k) { existente[k] = clonar(extra[k]); });
       existente.borrado = true;
       tocar(existente);
 
