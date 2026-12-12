@@ -177,7 +177,13 @@
     }
     (d.eventos || []).forEach(function (e) {
       if (e.horaConfirmada == null) e.horaConfirmada = true;
-      if (e.visto && e.visto.horaConfirmada == null) e.visto.horaConfirmada = e.horaConfirmada;
+      if (e.horaEntrada == null) e.horaEntrada = '';
+      if (e.horaSalida == null) e.horaSalida = '';
+      if (e.visto) {
+        if (e.visto.horaConfirmada == null) e.visto.horaConfirmada = e.horaConfirmada;
+        if (e.visto.horaEntrada == null) e.visto.horaEntrada = e.horaEntrada;
+        if (e.visto.horaSalida == null) e.visto.horaSalida = e.horaSalida;
+      }
     });
     (d.comensales || []).forEach(function (c) {
       if (c.origen === 'manual') c.origen = 'mano';
@@ -224,6 +230,8 @@
     });
     d.eventos.forEach(function (e) {
       if (e.horaConfirmada == null) e.horaConfirmada = true;
+      if (e.horaEntrada == null) e.horaEntrada = '';
+      if (e.horaSalida == null) e.horaSalida = '';
     });
     d.comensales.forEach(function (c) {
       c.alergias = c.alergias || [];

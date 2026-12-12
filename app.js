@@ -108,6 +108,8 @@
   function difDias(a, b) { return Math.round((fechaD(b) - fechaD(a)) / 86400000); }
   function fechaLarga(t) { var d = fechaD(t); return DIAS[d.getDay()] + ' ' + d.getDate() + ' de ' + MESES[d.getMonth()]; }
   function fechaCorta(t) { var d = fechaD(t); return DIAS_C[d.getDay()] + ' ' + d.getDate() + ' ' + MESES_C[d.getMonth()]; }
+  function legible(t) { var p = String(t || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : t; }
+  function nombreMes(d) { return cap(MESES[d.getMonth()]) + ' ' + d.getFullYear(); }
   function momento(iso) {
     if (!iso) return '—';
     var d = new Date(iso);
@@ -186,6 +188,24 @@
   function eventoPasado(e) { return e.salida < hoyT(); }
   function eventoCancelado(e) { return e.estado === 'Cancelada'; }
   function eventoConMenu(e) { return e.tipo !== 'Bloqueo' && !eventoCancelado(e); }
+  function tipoEv(e) { return (e && e.tipo) || 'Alojamiento'; }
+  function hE(e) { return e.horaConfirmada === false ? 'hora por confirmar' : (e.horaEntrada || ''); }
+  function hS(e) { return e.horaConfirmada === false ? 'hora por confirmar' : (e.horaSalida || ''); }
+  function ordenarCal(a) {
+    return a.slice().sort(function (x, y) {
+      return (x.entrada + (x.horaEntrada || '')).localeCompare(y.entrada + (y.horaEntrada || ''));
+    });
+  }
+  function clasesCal(e) {
+    var c = [];
+    if (e.estado === 'Cancelada') c = c.concat(['cancelada']);
+    else if (tipoEv(e) === 'Bloqueo') c = c.concat(['bloqueo']);
+    else if (e.estado === 'Provisional') c = c.concat(['provisional']);
+    else if (tipoEv(e) === 'Día / sala') c = c.concat(['dia-sala']);
+    else c = c.concat(['confirmada']);
+    if (eventoPasado(e)) c = c.concat(['pasada']);
+    return c.join(' ');
+  }
 
   function resumenServiciosGestor(lista) {
     if (!Array.isArray(lista)) return '';
@@ -197,6 +217,11 @@
   function cambiosEvento(e) {
     var v = e.visto || {}, c = [];
     if (v.entrada !== e.entrada || v.salida !== e.salida) c = c.concat(['fechas ' + (v.entrada ? rango({ entrada: v.entrada, salida: v.salida }) : '¿?') + ' → ' + rango(e)]);
+    var heV = v.horaEntrada || '', hsV = v.horaSalida || '';
+    var heA = e.horaEntrada || '', hsA = e.horaSalida || '';
+    if (heV !== heA || hsV !== hsA) {
+      c = c.concat(['horario ' + (heV || '—') + '→' + (hsV || '—') + ' a ' + (heA || '—') + '→' + (hsA || '—')]);
+    }
     if (v.personas !== e.personas) c = c.concat(['personas ' + v.personas + ' → ' + e.personas]);
     if (v.estado !== e.estado) c = c.concat(['estado ' + (v.estado || '¿?') + ' → ' + e.estado]);
     if (Array.isArray(e.servicios) && Array.isArray(v.servicios) && resumenServiciosGestor(v.servicios) !== resumenServiciosGestor(e.servicios)) {
@@ -425,7 +450,7 @@
     tel: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>'
   };
   var estado = {
-    vistaEv: 'lista', vistaPlatosEv: 'dias', modoDias: 'detalle', mesCal: null, diaSel: null,
+    vistaEv: 'lista', vistaPlatosEv: 'dias', modoDias: 'detalle', mesCal: null,
     filtroPlatos: 'todos', famPlatos: '', sinAl: '', buscaPlatos: '', buscaPasados: '', periodo: 'anio', anio: null
   };
 
@@ -477,6 +502,7 @@
   function render() {
     cerrar();
     document.body.classList.remove('modo-cartel');
+    document.body.removeAttribute('data-vista');
     var h = (location.hash || '#/panel').slice(2).split('/');
     var r = h[0], a = h[1] ? decodeURIComponent(h[1]) : h[1], b = h[2] ? decodeURIComponent(h[2]) : h[2];
     if (r !== 'elegir') estado.volverEleg = null;
@@ -591,7 +617,12 @@
     var hoy = hoyT();
     var seg = '<div class="segmento"><button class="' + (estado.vistaEv === 'lista' ? 'activo' : '') + '" onclick="A.vistaEv(\'lista\')">Lista</button>' +
       '<button class="' + (estado.vistaEv === 'cal' ? 'activo' : '') + '" onclick="A.vistaEv(\'cal\')">Calendario</button></div>';
-    if (estado.vistaEv === 'cal') { pintar(seg + calendario()); return; }
+    if (estado.vistaEv === 'cal') {
+      document.body.setAttribute('data-vista', 'calendario');
+      pintar(seg + calendario());
+      enlazarCalendario();
+      return;
+    }
     var ord = Datos.lista('eventos').filter(function (e) { return e.tipo !== 'Bloqueo'; }).sort(function (a, b) { return a.entrada < b.entrada ? -1 : 1; });
     var curso = ord.filter(function (e) { return e.entrada <= hoy && e.salida >= hoy; });
     var prox = ord.filter(function (e) { return e.entrada > hoy; });
@@ -620,37 +651,146 @@
     $('#buscaPas').oninput = function () { estado.buscaPasados = this.value; lista(); };
   }
 
+  function mesCalendarioActual() {
+    if (estado.mesCal) return fechaD(estado.mesCal);
+    var hoy = new Date();
+    return new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  }
+
   function calendario() {
     var hoy = hoyT();
-    if (!estado.mesCal) {
-      estado.mesCal = hoy.slice(0, 7) + '-01';
-      estado.diaSel = estado.diaSel || hoy;
-    }
-    var m = fechaD(estado.mesCal);
+    var m = mesCalendarioActual();
     var primero = new Date(m.getFullYear(), m.getMonth(), 1);
-    var desfase = (primero.getDay() + 6) % 7;
-    var inicio = new Date(primero); inicio.setDate(1 - desfase);
-    var porDia = {};
-    Datos.lista('servicios').forEach(function (s) {
-      var e = evento(s.evento);
-      if (e && eventoConMenu(e)) porDia[s.fecha] = (porDia[s.fecha] || []).concat([s]);
-    });
-    var celdas = '';
-    for (var i = 0; i < 42; i++) {
-      var d = new Date(inicio); d.setDate(inicio.getDate() + i);
-      var t = fechaT(d);
-      var servs = porDia[t] || [];
-      var cls = 'dia' + (d.getMonth() !== m.getMonth() ? ' fuera' : '') + (servs.length ? ' ocupado' : '') + (t < hoy ? ' pasado' : '') + (t === hoy ? ' hoy' : '') + (t === estado.diaSel ? ' sel' : '');
-      celdas += '<button class="' + cls + '" onclick="A.diaSel(\'' + t + '\')"><span class="n">' + d.getDate() + '</span>' +
-        (servs.length ? '<span class="r">' + servs.length + ' serv.</span>' : '') + '</button>';
-      if (i === 34 && d.getMonth() !== m.getMonth()) break;
+    var inicio = new Date(primero);
+    inicio.setDate(1 - ((primero.getDay() + 6) % 7));
+    var todos = Datos.lista('eventos');
+    var acts = ordenarCal(todos.filter(function (r) { return r.estado !== 'Cancelada' && r.salida >= hoy; }));
+    var canc = todos.filter(function (r) { return r.estado === 'Cancelada' && r.salida >= hoy; });
+    var semanas = '';
+    for (var w = 0; w < 6; w++) {
+      var lunes = new Date(inicio);
+      lunes.setDate(inicio.getDate() + w * 7);
+      if (w >= 4 && lunes.getMonth() !== m.getMonth() && lunes > primero) break;
+      var dias = [];
+      for (var i = 0; i < 7; i++) {
+        var d = new Date(lunes);
+        d.setDate(lunes.getDate() + i);
+        dias = dias.concat([fechaT(d)]);
+      }
+      var ini = dias[0], fin = dias[6];
+      var celdas = dias.map(function (t, idx) {
+        var df = fechaD(t);
+        var cs = t >= hoy ? canc.filter(function (r) { return t >= r.entrada && t <= r.salida; }) : [];
+        var cls = 'cdia' + (df.getMonth() !== m.getMonth() ? ' fuera' : '') + (t === hoy ? ' hoy' : '') + (t < hoy ? ' pasado' : '') + (idx >= 5 ? ' fsem' : '');
+        return '<button class="' + cls + '" style="grid-column:' + (idx + 1) + ';grid-row:1/-1" data-f="' + t + '"' +
+          (cs.length ? ' title="Cancelada: ' + esc(cs.map(function (r) { return r.grupo; }).join(', ')) + '"' : '') + '>' +
+          '<span class="n">' + df.getDate() + '</span>' +
+          (cs.length ? '<span class="marca-canc" aria-label="Reserva cancelada">✕</span>' : '') + '</button>';
+      }).join('');
+
+      var segs = acts.filter(function (r) { return r.entrada <= fin && r.salida >= ini; }).map(function (r) {
+        var a = r.entrada < ini ? 0 : dias.indexOf(r.entrada);
+        var b = r.salida > fin ? 6 : dias.indexOf(r.salida);
+        return { r: r, a: a, b: b, empieza: r.entrada >= ini, acaba: r.salida <= fin };
+      });
+      var carriles = [], ocultos = [0, 0, 0, 0, 0, 0, 0];
+      segs.forEach(function (s) {
+        var c = 0;
+        while (carriles[c] && carriles[c].some(function (o) { return !(s.b < o.a || s.a > o.b); })) c++;
+        carriles[c] = (carriles[c] || []).concat([s]);
+        s.c = c;
+      });
+      var MAXC = 3;
+      var franjas = segs.map(function (s) {
+        if (s.c >= MAXC) {
+          for (var k = s.a; k <= s.b; k++) ocultos[k]++;
+          return '';
+        }
+        var r = s.r;
+        var corta = s.b - s.a < 1;
+        var esBloq = tipoEv(r) === 'Bloqueo';
+        var conHoras = !corta && !esBloq && r.horaConfirmada !== false;
+        var txt = (s.empieza && conHoras && r.horaEntrada ? '<b>' + esc(r.horaEntrada) + '</b> ' : '') +
+                  esc(r.grupo) +
+                  (s.acaba && conHoras && r.entrada !== r.salida && r.horaSalida ? ' <b>→' + esc(r.horaSalida) + '</b>' : '');
+        var tit = esBloq
+          ? (r.grupo + ' · ' + legible(r.entrada) + ' → ' + legible(r.salida))
+          : (r.grupo + ' · ' + legible(r.entrada) + (hE(r) ? ' ' + hE(r) : '') + ' → ' + legible(r.salida) + (hS(r) ? ' ' + hS(r) : ''));
+        return '<button class="franja ' + clasesCal(r) + (s.empieza ? ' ini' : '') + (s.acaba ? ' fin' : '') + '" data-id="' + esc(r.id) + '" ' +
+          'style="grid-column:' + (s.a + 1) + '/' + (s.b + 2) + ';grid-row:' + (s.c + 2) + '" title="' + esc(tit) + '">' +
+          '<span class="punto"></span><span class="t">' + txt + '</span></button>';
+      }).join('');
+      var mas = ocultos.map(function (n, idx) {
+        return n ? '<span class="mas" style="grid-column:' + (idx + 1) + ';grid-row:' + (MAXC + 2) + '">+' + n + '</span>' : '';
+      }).join('');
+      semanas += '<div class="semana" style="grid-template-rows:22px repeat(' + Math.max(1, Math.min(carriles.length, MAXC)) + ',auto)' + (ocultos.some(Boolean) ? ' 16px' : '') + ' minmax(4px, 1fr)">' + celdas + franjas + mas + '</div>';
     }
-    var html = '<div class="tarjeta"><div class="mes-cab"><button class="icono" aria-label="Mes anterior" onclick="A.mes(-1)">' + SVG.izq + '</button>' +
-      '<h2>' + cap(MESES[m.getMonth()]) + ' ' + m.getFullYear() + '</h2><button class="icono" aria-label="Mes siguiente" onclick="A.mes(1)">' + SVG.der + '</button></div>' +
-      '<div class="dias-sem"><div>L</div><div>M</div><div>X</div><div>J</div><div>V</div><div>S</div><div>D</div></div><div class="rejilla">' + celdas + '</div>' +
-      '<p class="sub peq" style="margin:8px 0 0">Los días pasados salen en gris: solo para consultar.</p></div>';
-    html += diaDetalle(estado.diaSel);
-    return html;
+    return '<div class="cal-solo">' +
+      '<div class="mes-cab"><div class="mes-nav"><button class="icono" id="cAnt" aria-label="Mes anterior">‹</button>' +
+      '<div class="mes-centro"><h2>' + esc(nombreMes(m)) + '</h2>' +
+      '<button class="hoy-btn" id="cHoy">Hoy</button></div>' +
+      '<button class="icono" id="cSig" aria-label="Mes siguiente">›</button></div></div>' +
+      '<div class="dias-sem"><div>L</div><div>M</div><div>X</div><div>J</div><div>V</div><div>S</div><div>D</div></div>' +
+      '<div id="rejilla">' + semanas + '</div></div>' +
+      '<div class="cal-accesos"><button class="btn sec" id="calProx">Próximos</button><button class="btn sec" id="calPas">Pasados</button></div>';
+  }
+
+  function enlazarCalendario() {
+    var m = mesCalendarioActual();
+    if ($('#cAnt')) $('#cAnt').onclick = function () { estado.mesCal = fechaT(new Date(m.getFullYear(), m.getMonth() - 1, 1)); render(); };
+    if ($('#cSig')) $('#cSig').onclick = function () { estado.mesCal = fechaT(new Date(m.getFullYear(), m.getMonth() + 1, 1)); render(); };
+    if ($('#cHoy')) $('#cHoy').onclick = function () { estado.mesCal = null; render(); };
+    if ($('#calProx')) $('#calProx').onclick = function () { estado.vistaEv = 'lista'; render(); };
+    if ($('#calPas')) $('#calPas').onclick = function () { ir('/pasados'); };
+    var rej = $('#rejilla');
+    if (!rej) return;
+    rej.onclick = function (ev) {
+      var f = ev.target.closest('.franja');
+      if (f) {
+        var r = evento(f.dataset.id);
+        if (r && tipoEv(r) !== 'Bloqueo') ir('/evento/' + r.id);
+        return;
+      }
+      var b = ev.target.closest('.cdia');
+      if (b) hojaDia(b.dataset.f);
+    };
+    var x0 = null;
+    rej.addEventListener('touchstart', function (ev) { x0 = ev.touches[0].clientX; }, { passive: true });
+    rej.addEventListener('touchend', function (ev) {
+      if (x0 === null) return;
+      var dx = ev.changedTouches[0].clientX - x0;
+      x0 = null;
+      if (Math.abs(dx) > 60) (dx < 0 ? $('#cSig') : $('#cAnt')).click();
+    }, { passive: true });
+  }
+
+  function hojaDia(f) {
+    var lista = ordenarCal(Datos.lista('eventos').filter(function (r) { return f >= r.entrada && f <= r.salida; }));
+    var lineas = lista.length ? lista.map(function (r) {
+      var esBloq = tipoEv(r) === 'Bloqueo';
+      var horario;
+      if (esBloq) {
+        horario = legible(r.entrada) + ' → ' + legible(r.salida);
+      } else if (r.horaConfirmada === false) {
+        horario = legible(r.entrada) + ' → ' + legible(r.salida) + ' · hora por confirmar';
+      } else {
+        horario = (r.horaEntrada ? esc(r.horaEntrada) + ' ' : '') + legible(r.entrada) + ' → ' +
+                  (r.horaSalida ? esc(r.horaSalida) + ' ' : '') + legible(r.salida);
+      }
+      return '<button class="linea-dia ' + clasesCal(r) + '" data-id="' + esc(r.id) + '"><span class="punto"></span><span><b>' + esc(r.grupo) + '</b><br>' +
+        '<small>' + horario + '</small> ' + etiquetasEvento(r) + '</span></button>';
+    }).join('') : '<p class="sub">Día libre.</p>';
+    var cuerpo = lineas + diaDetalle(f) +
+      '<div class="fila-btns" style="margin-top:12px"><button class="btn borde ancho" onclick="A.cerrar()">Cerrar</button></div>';
+    modal(cap(fechaLarga(f)), cuerpo);
+    $$('#modal .linea-dia').forEach(function (btn) {
+      btn.onclick = function () {
+        var r = evento(btn.dataset.id);
+        if (!r || tipoEv(r) === 'Bloqueo') return;
+        cerrar();
+        ir('/evento/' + r.id);
+      };
+    });
   }
 
   function vistaServicio(s) {
@@ -1994,7 +2134,9 @@
           tipo: e.tipo || 'Alojamiento',
           entrada: e.entrada,
           salida: e.salida,
-          personas: e.personas || 30,
+          horaEntrada: e.horaEntrada || '',
+          horaSalida: e.horaSalida || '',
+          personas: e.personas != null ? e.personas : 30,
           estado: e.estado || 'Confirmada',
           horaConfirmada: e.horaConfirmada !== false,
           observaciones: e.observaciones || '',
@@ -2009,6 +2151,8 @@
           tipo: 'Alojamiento',
           entrada: ent,
           salida: sal,
+          horaEntrada: '19:00',
+          horaSalida: '16:00',
           personas: 30,
           estado: 'Confirmada',
           horaConfirmada: true,
@@ -2023,8 +2167,10 @@
       '<label class="campo"><span>Grupo</span><input class="entrada" id="gGrupo" value="' + esc(b.grupo) + '"></label>' +
       '<div class="dos"><label class="campo"><span>Entrada</span><input class="entrada" type="date" id="gEnt" value="' + esc(b.entrada) + '"></label>' +
       '<label class="campo"><span>Salida</span><input class="entrada" type="date" id="gSal" value="' + esc(b.salida) + '"></label></div>' +
+      '<div class="dos"><label class="campo"><span>Hora de entrada</span><input class="entrada" type="time" id="gHEnt" value="' + esc(b.horaEntrada) + '"></label>' +
+      '<label class="campo"><span>Hora de salida</span><input class="entrada" type="time" id="gHSal" value="' + esc(b.horaSalida) + '"></label></div>' +
       '<label class="check"><input type="checkbox" id="gHoraConf" ' + (b.horaConfirmada ? 'checked' : '') + '> Hora confirmada</label>' +
-      '<div class="dos"><label class="campo"><span>Personas (total reserva)</span><input class="entrada" type="number" min="1" id="gPer" value="' + b.personas + '"></label>' +
+      '<div class="dos"><label class="campo"><span>Personas (total reserva)</span><input class="entrada" type="number" min="0" id="gPer" value="' + b.personas + '"></label>' +
       '<label class="campo"><span>Estado</span><select class="entrada" id="gEst">' + ['Provisional', 'Confirmada', 'Cancelada'].map(function (x) { return '<option' + (b.estado === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label></div>' +
       '<label class="campo"><span>Tipo</span><select class="entrada" id="gTipo">' + ['Alojamiento', 'Día / sala', 'Bloqueo'].map(function (x) { return '<option' + (b.tipo === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
       '<label class="campo" style="margin-bottom:0"><span>Observaciones</span><textarea class="entrada" id="gObs">' + esc(b.observaciones) + '</textarea></label></div>';
@@ -2074,14 +2220,16 @@
     $('#gGrupo').oninput = function () { b.grupo = this.value; };
     $('#gEnt').onchange = function () { b.entrada = this.value; };
     $('#gSal').onchange = function () { b.salida = this.value; };
+    $('#gHEnt').onchange = function () { b.horaEntrada = this.value; };
+    $('#gHSal').onchange = function () { b.horaSalida = this.value; };
     $('#gHoraConf').onchange = function () { b.horaConfirmada = this.checked; };
     $('#gPer').oninput = function () { b.personas = parseInt(this.value, 10) || 0; };
     $('#gEst').onchange = function () { b.estado = this.value; };
     $('#gTipo').onchange = function () { b.tipo = this.value; };
     $('#gObs').oninput = function () { b.observaciones = this.value; };
     $('#gOk').onclick = function () {
-      var g = b.grupo.trim(), en = b.entrada, sa = b.salida, pe = parseInt(b.personas, 10);
-      var err = !g ? 'Escribe el grupo.' : (!en || !sa || sa < en) ? 'Revisa las fechas.' : !(pe > 0) ? 'Indica las personas.' : '';
+      var g = b.grupo.trim(), en = b.entrada, sa = b.salida, pe = parseInt(b.personas, 10) || 0;
+      var err = !g ? 'Escribe el grupo.' : (!en || !sa || sa < en) ? 'Revisa las fechas.' : (b.tipo !== 'Bloqueo' && !(pe > 0)) ? 'Indica las personas.' : '';
       if (err) { var x = $('#gErr'); x.textContent = err; x.hidden = false; return; }
       var servLimpios = b.servicios.filter(function (s) { return s.fecha && s.servicio; }).map(function (s) {
         return {
@@ -2104,24 +2252,27 @@
       reg.grupo = g;
       reg.entrada = en;
       reg.salida = sa;
-      reg.personas = pe;
+      reg.horaEntrada = b.horaEntrada || '';
+      reg.horaSalida = b.horaSalida || '';
+      reg.personas = b.tipo === 'Bloqueo' ? 0 : pe;
       reg.estado = b.estado;
       reg.tipo = b.tipo;
       reg.horaConfirmada = !!b.horaConfirmada;
       reg.observaciones = b.observaciones.trim();
-      reg.servicios = servLimpios;
-      reg.alergias = alLimpias;
+      reg.servicios = b.tipo === 'Bloqueo' ? [] : servLimpios;
+      reg.alergias = b.tipo === 'Bloqueo' ? [] : alLimpias;
       if (esNuevo) {
         reg.visto = {
-          entrada: en, salida: sa, personas: pe, estado: reg.estado,
-          horaConfirmada: reg.horaConfirmada, servicios: clonar(servLimpios)
+          entrada: en, salida: sa, horaEntrada: reg.horaEntrada, horaSalida: reg.horaSalida,
+          personas: reg.personas, estado: reg.estado,
+          horaConfirmada: reg.horaConfirmada, servicios: clonar(reg.servicios)
         };
       }
       var guardado = Datos.poner('eventos', reg);
       borradorGestor = null;
       revisarEventos();
       toast('Evento actualizado (simulación)');
-      ir('/evento/' + guardado.id);
+      ir(guardado.tipo === 'Bloqueo' ? '/eventos' : '/evento/' + guardado.id);
     };
   }
 
@@ -2191,9 +2342,9 @@
     vistaEv: function (v) { estado.vistaEv = v; render(); },
     vistaPlatosEv: function (v) { estado.vistaPlatosEv = v; render(); },
     modoDias: function (v) { estado.modoDias = v; render(); },
-    mes: function (d) { var m = fechaD(estado.mesCal); m.setMonth(m.getMonth() + d); estado.mesCal = fechaT(m); render(); },
-    diaSel: function (t) { estado.diaSel = t; render(); },
-    verDia: function (t) { estado.vistaEv = 'cal'; estado.diaSel = t; estado.mesCal = t.slice(0, 7) + '-01'; ir('/eventos'); },
+    mes: function (d) { var m = mesCalendarioActual(); m.setMonth(m.getMonth() + d); estado.mesCal = fechaT(m); render(); },
+    hojaDia: hojaDia,
+    verDia: function (t) { estado.vistaEv = 'cal'; estado.mesCal = t.slice(0, 7) + '-01'; ir('/eventos'); setTimeout(function () { hojaDia(t); }, 0); },
     filtrarPlatos: function (f) { estado.filtroPlatos = f; if (location.hash !== '#/platos') location.hash = '/platos'; else render(); },
     periodo: function (p) { estado.periodo = p; render(); },
     anio: function (a) { estado.anio = +a; render(); },
@@ -2201,7 +2352,9 @@
       var e = evento(eid);
       if (!e) return;
       e.visto = {
-        entrada: e.entrada, salida: e.salida, personas: e.personas, estado: e.estado,
+        entrada: e.entrada, salida: e.salida,
+        horaEntrada: e.horaEntrada || '', horaSalida: e.horaSalida || '',
+        personas: e.personas, estado: e.estado,
         horaConfirmada: e.horaConfirmada !== false,
         servicios: clonar(e.servicios || [])
       };
