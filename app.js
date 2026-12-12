@@ -1992,6 +1992,14 @@
 
     var html = '';
     if (HOJA) {
+      var ant = Datos.datosAnteriores();
+      if (ant && !ant.paquete.subido) {
+        html += '<div class="tarjeta" style="border-left:4px solid var(--prov)"><b>Este móvil tiene datos de antes de la hoja</b>' +
+          '<p class="sub">' + plural(ant.resumen.ingredientes, 'ingrediente', 'ingredientes') + ', ' + plural(ant.resumen.platos, 'plato', 'platos') + ', ' + plural(ant.resumen.menus, 'menú', 'menús') +
+          '. Están guardados aparte y no se pierden. ' + (esAdmin() ? 'Súbelos al catálogo compartido (no se duplica lo que ya esté).' : 'Descarga la copia y pásasela a administración para que la suba.') + '</p>' +
+          '<div class="fila-btns">' + (esAdmin() ? '<button class="btn" onclick="A.subirAnteriores()">Subir al catálogo</button>' : '') +
+          '<button class="btn borde" onclick="A.descargarAnteriores()">Descargar copia</button></div></div>';
+      }
       var yo = Datos.persona() || {}, st = Datos.estadoConexion();
       html += '<div class="tarjeta fina"><div class="fila"><span class="izq">Has entrado como <b>' + esc(yo.nombre || '') + '</b><br><span class="sub">' + esc(papelN(yo.papel)) +
         (st.pendientes ? ' · ' + plural(st.pendientes, 'cambio pendiente de guardar', 'cambios pendientes de guardar') : ' · todo guardado en la hoja') + '</span></span>' +
@@ -2532,9 +2540,9 @@
   }
 
   /** Carga inicial del catálogo (solo administración): ingredientes, platos y menús de una copia JSON. */
-  function subirCatalogo() {
+  function subirCatalogo(desdeAnterior) {
     if (!HOJA || !esAdmin()) return;
-    leerArchivo(function (x) {
+    var conDatos = function (x) {
       var d = x.datos, cols = ['ingredientes', 'platos', 'menus'], nuevos = {}, saltados = 0;
       cols.forEach(function (k) {
         var ya = {};
@@ -2557,11 +2565,26 @@
         '<div class="fila-btns"><button class="btn borde" onclick="A.cerrar()">Cancelar</button><button class="btn" id="scOk">Subir</button></div>');
       $('#scOk').onclick = function () {
         cols.forEach(function (k) { nuevos[k].forEach(function (r) { Datos.poner(k, r); }); });
+        if (x.anterior) Datos.marcarAnterioresSubidos();
         cerrar();
         toast('Catálogo en camino: se está guardando en la hoja');
         render();
       };
-    });
+    };
+    if (desdeAnterior) {
+      var ant = Datos.datosAnteriores();
+      if (!ant) { toast('Este móvil no tiene datos de antes de la hoja'); return; }
+      var dd;
+      try { dd = Datos.previsualizarCopia(ant.paquete); } catch (e) { toast('No se han podido leer los datos de este móvil'); return; }
+      conDatos({ paquete: ant.paquete, datos: dd, nombre: 'Datos de este móvil (antes de la hoja)', anterior: true });
+      return;
+    }
+    leerArchivo(conDatos);
+  }
+  function descargarAnteriores() {
+    var ant = Datos.datosAnteriores();
+    if (!ant) { toast('Este móvil no tiene datos de antes de la hoja'); return; }
+    if (descargarArchivo('menus-datos-antes-de-la-hoja.json', JSON.stringify(ant.paquete, null, 1), 'application/json', true)) toast('Copia descargada');
   }
 
   // =====================================================================
@@ -2797,7 +2820,9 @@
         toast(st.pendientes ? (st.sinConexion ? 'Sin conexión: siguen pendientes (' + st.pendientes + ')' : 'Guardando…') : 'Cambios guardados en la hoja');
       });
     },
-    subirCatalogo: subirCatalogo,
+    subirCatalogo: function () { subirCatalogo(false); },
+    subirAnteriores: function () { subirCatalogo(true); },
+    descargarAnteriores: descargarAnteriores,
 
     // Acciones del simulador de eventos (Eventos de prueba)
     gesServ: function (idx, campo, val) {

@@ -321,6 +321,20 @@
   // =====================================================================
   function modoHoja() { return !!(window.CONFIG && window.CONFIG.API_URL); }
   function claveSesion() { return prefijo() + 'sesion'; }
+  /** Copia de los datos que este móvil tenía ANTES de trabajar con la hoja (0.2/0.3 en modo local). Nunca se borra sola. */
+  function claveAnterior() { return prefijo() + 'local-anterior'; }
+  /** Si la copia local no viene de la hoja (no tiene «remoto»), se guarda aparte antes de que nada la pise. */
+  function guardarAnteriorSiHace(t) {
+    if (!t) return;
+    try {
+      if (localStorage.getItem(claveAnterior())) return;          // ya se guardó una vez: no se pisa
+      var d = JSON.parse(t);
+      if (!d || d.remoto) return;                                  // ya es de la hoja
+      var n = ['ingredientes', 'platos', 'menus'].reduce(function (a, k) { return a + ((d[k] || []).filter(function (x) { return !x.borrado; }).length); }, 0);
+      if (!n) return;
+      localStorage.setItem(claveAnterior(), JSON.stringify({ formato: 'mm-menus-copia', version: d.version || 2, creado: ahora(), app: 'antes de la hoja', datos: d }));
+    } catch (e) { /* sin almacenamiento: no se puede proteger */ }
+  }
   /** Colecciones que devuelve el puente (las que la web aún no usa se guardan igualmente en la copia local). */
   var COL_PUENTE = ['ajustes', 'proveedores', 'ingredientes', 'platos', 'menus', 'servicios', 'comensales',
     'turnos', 'pedidos', 'compras', 'extras', 'carteles', 'estados', 'sugerencias'];
@@ -602,6 +616,7 @@
       if (sesion && !sesion.token) sesion = null;
       var d = null, t = null;
       try { t = localStorage.getItem(claveDatos()); } catch (e) { /* sin almacenamiento */ }
+      guardarAnteriorSiHace(t);
       if (t) { try { d = JSON.parse(t); } catch (e) { d = null; } }
       // Solo vale una copia que venga de la hoja (no la de los datos de ejemplo).
       if (d && d.remoto && sesion) {
@@ -931,6 +946,21 @@
       return enviar().then(function () { return leer(); });
     },
     enviarAhora: function () { return enviar(); },
+    /** Datos que este móvil tenía antes de la hoja (o null): { paquete, resumen: { ingredientes, platos, menus, creado } }. */
+    datosAnteriores: function () {
+      try {
+        var t = localStorage.getItem(claveAnterior()); if (!t) return null;
+        var p = JSON.parse(t), d = p.datos || {};
+        var c = function (k) { return (d[k] || []).filter(function (x) { return !x.borrado; }).length; };
+        return { paquete: p, resumen: { ingredientes: c('ingredientes'), platos: c('platos'), menus: c('menus'), creado: p.creado } };
+      } catch (e) { return null; }
+    },
+    marcarAnterioresSubidos: function () {
+      try {
+        var t = localStorage.getItem(claveAnterior()); if (!t) return;
+        var p = JSON.parse(t); p.subido = ahora(); localStorage.setItem(claveAnterior(), JSON.stringify(p));
+      } catch (e) { /* nada */ }
+    },
     personas: function () { return pedir('personas', {}).catch(function (e) { if (e.codigo === 'SESION') sesionCaducada(e.message); throw e; }); },
     guardarPersona: function (p) {
       return pedir('personaGuardar', p).catch(function (e) { if (e.codigo === 'SESION') sesionCaducada(e.message); throw e; });
