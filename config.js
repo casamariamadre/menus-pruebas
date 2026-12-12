@@ -8,10 +8,10 @@
  *          (aparece el botón «Llamar a gestión»). Vacío = solo se muestra el texto.
  */
 window.CONFIG = {
-  API_URL: '',
+  API_URL: 'https://script.google.com/macros/s/AKfycby4Q22ZRzJ8KTCdQCPtsJ8hEd7PkeSR038ivS9r1YxNhZWQn724fBFucBbfZkEo9_J2Yg/exec',
   PREFIJO: 'menuspru-',
   NOMBRE_CASA: 'Casa María Madre',
   NOMBRE_APP: 'Menús',
-  VERSION: '0.3.1',
+  VERSION: '0.4.0',
   TELEFONO_AVISO: ''
 };

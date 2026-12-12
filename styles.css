@@ -376,3 +376,15 @@ body[data-vista="calendario"] .cal-solo .semana { flex: 1 0 auto; min-height: 48
   body[data-vista="calendario"] .cal-solo .semana { min-height: 44px; }
   .cal-accesos .btn { min-height: 36px; padding: 6px 10px; }
 }
+
+/* ---------- Modo hoja (0.4.0): entrar, estado de guardado y avisos ---------- */
+.barra-acciones { display: flex; align-items: center; gap: 6px; flex: none; margin-left: 8px; }
+.estado-guardado { font-size: 11px; font-weight: 700; background: rgba(255,255,255,.18); color: #fff; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.aviso.ambar { background: var(--prov-suave); color: #6B4A10; }
+body[data-vista="entrar"] .barra .icono#btnAtras { display: none; }
+.entrar { max-width: 420px; margin: 18px auto 0; }
+.entrar-cab { display: flex; align-items: center; gap: 14px; margin: 6px 4px 16px; }
+.entrar-logo { width: 64px; height: 64px; object-fit: contain; }
+.entrar-tit { display: flex; flex-direction: column; }
+.entrar-tit b { font-size: 22px; color: var(--pri); }
+.entrar-pie { text-align: center; margin-top: 14px; }

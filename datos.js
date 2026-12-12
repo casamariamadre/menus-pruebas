@@ -1,6 +1,8 @@
 /*
- * Casa María Madre – App de Menús · Capa de datos (A1 · versión 0.3.0)
- * Único módulo que conoce dónde se guardan los datos (localStorage hoy; puente remoto en A2).
+ * Casa María Madre – App de Menús · Capa de datos (A2 · versión 0.4.0)
+ * Único módulo que conoce dónde se guardan los datos y el ÚNICO que habla con el puente.
+ * - Sin API_URL: modo demostración (AlmacenLocal, datos solo en este dispositivo).
+ * - Con API_URL: modo hoja (AlmacenRemoto): copia local + cola de cambios que se envía al puente.
  */
 (function () {
   'use strict';
@@ -57,6 +59,7 @@
   }
 
   function autorActual() {
+    if (modoHoja() && sesion && sesion.persona && sesion.persona.nombre) return sesion.persona.nombre;
     var disp = asegurarDispositivo();
     return (disp.nombre && disp.nombre.trim()) ? disp.nombre.trim() : disp.id;
   }
@@ -313,14 +316,324 @@
     }
   };
 
+  // =====================================================================
+  // MODO HOJA (A2): puente de Apps Script
+  // =====================================================================
+  function modoHoja() { return !!(window.CONFIG && window.CONFIG.API_URL); }
+  function claveSesion() { return prefijo() + 'sesion'; }
+  /** Colecciones que devuelve el puente (las que la web aún no usa se guardan igualmente en la copia local). */
+  var COL_PUENTE = ['ajustes', 'proveedores', 'ingredientes', 'platos', 'menus', 'servicios', 'comensales',
+    'turnos', 'pedidos', 'compras', 'extras', 'carteles', 'estados', 'sugerencias'];
+  /** Partes de «meta» que son de toda la casa: se guardan como ajustes «meta.<clave>». El resto es del dispositivo. */
+  var META_COMPARTIDA = ['propios', 'cartelDefecto', 'modalidades'];
+  var LOTE = 50;
+
+  var sesion = null;          // { token, persona: { id, nombre, papel } } · nunca la clave
+  var oyentes = [];
+  var R = {
+    leyendo: null, otraLectura: false, desdeForzado: '', enviando: false, sinConexion: false,
+    avisoGestor: '', cargado: false, ultimaLectura: 0, tEnvio: null, tOcupado: null, relojes: []
+  };
+
+  function avisar(tipo, datos) {
+    oyentes.forEach(function (fn) { try { fn(tipo, datos || {}); } catch (e) { /* la pantalla no debe parar los datos */ } });
+  }
+  function leerSesion() {
+    try { var t = localStorage.getItem(claveSesion()); return t ? JSON.parse(t) : null; } catch (e) { return null; }
+  }
+  function guardarSesion() {
+    try { localStorage.setItem(claveSesion(), JSON.stringify(sesion)); } catch (e) { /* sin almacenamiento */ }
+  }
+  function quitarClave(k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } }
+  function guardarCopiaLocal() {
+    memoria = D;
+    try { localStorage.setItem(claveDatos(), JSON.stringify(D)); } catch (e) { /* sigue en memoria */ }
+  }
+  function asegurarColPuente(d) {
+    COL_PUENTE.forEach(function (k) { d[k] = d[k] || []; });
+    d.remoto = d.remoto || { servidor: '', horarios: {}, entorno: '', personaId: '' };
+    return d;
+  }
+  function datosVacios(dispositivo) {
+    var d = completar({ formato: FORMATO, version: VERSION_DATOS, meta: {}, modalidades: [], propios: [] });
+    asegurarColPuente(d);
+    if (dispositivo) d.meta.dispositivo = dispositivo;
+    return d;
+  }
+
+  function marcarConexion(ok) {
+    var antes = R.sinConexion;
+    R.sinConexion = !ok;
+    if (antes !== R.sinConexion) avisar('estado');
+  }
+
+  /** Petición al puente, igual que el gestor. Responde con los datos o lanza un error con .codigo (o .red si no hay conexión). */
+  function pedir(accion, datos) {
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var reloj = setTimeout(function () { if (ctrl) ctrl.abort(); }, 30000);
+    var cuerpo = JSON.stringify({ accion: accion, token: sesion ? sesion.token : '', datos: datos || {} });
+    return fetch(window.CONFIG.API_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: cuerpo, redirect: 'follow',
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) { return r.text(); }).then(function (txt) {
+      clearTimeout(reloj);
+      marcarConexion(true);
+      var j;
+      try { j = JSON.parse(txt); } catch (e) { throw new Error('El puente no ha respondido bien. Prueba de nuevo en un momento.'); }
+      if (j && j.ok) return j.datos;
+      var err = new Error((j && j.error) || 'Error en el puente.');
+      err.codigo = j && j.codigo;
+      throw err;
+    }, function () {
+      clearTimeout(reloj);
+      marcarConexion(false);
+      var x = new Error('Sin conexión');
+      x.red = true;
+      throw x;
+    });
+  }
+
+  function sesionCaducada(mensaje) {
+    sesion = null;
+    quitarClave(claveSesion());
+    pararRelojes();
+    avisar('sesion', { mensaje: mensaje || 'La sesión ha caducado. Vuelve a entrar.' });
+  }
+  function tratarError(e) {
+    if (!e) return;
+    if (e.codigo === 'SESION') { sesionCaducada(e.message); return; }
+    if (e.red) { avisar('estado'); return; }
+    if (e.codigo === 'PERMISO') { avisar('aviso', { texto: 'No tienes permiso para esto.', error: true }); return; }
+    avisar('aviso', { texto: e.message, error: true });
+  }
+
+  function nombreRegistro(r) {
+    r = r || {};
+    return r.nombre || r.texto || r.grupo || r.cod || r.id || 'un registro';
+  }
+  function hayPendiente(col, id) { return cola.some(function (c) { return c.coleccion === col && c.id === id; }); }
+  function quitarDeCola(idCambio) { cola = cola.filter(function (c) { return c.idCambio !== idCambio; }); }
+  function ponerRegistroLocal(col, r) {
+    var l = D[col] = D[col] || [];
+    var i = indicePorId(l, r.id);
+    if (i >= 0) l[i] = r; else l.push(r);
+  }
+  function quitarRegistroLocal(col, id) {
+    D[col] = (D[col] || []).filter(function (x) { return x.id !== id; });
+  }
+
+  /** Lo compartido de «meta» (alérgenos propios, cartel por defecto, modalidades) sale de los ajustes meta.*. */
+  function aplicarMetaCompartida() {
+    META_COMPARTIDA.forEach(function (k) {
+      var a = (D.ajustes || []).filter(function (x) { return x.id === 'meta.' + k && !x.borrado; })[0];
+      if (!a || a.valor == null) return;
+      if (k === 'cartelDefecto') D.meta.cartelDefecto = clonar(a.valor);
+      else if (Array.isArray(a.valor)) D[k] = clonar(a.valor);
+    });
+  }
+
+  /** Mete en la copia local lo que devuelve «leer». completa = la primera lectura (sustituye todo). */
+  function aplicarLectura(res, completa) {
+    var antesEventos = JSON.stringify(D.eventos || []);
+    var n = 0;
+    var pendientes = {};
+    cola.forEach(function (c) { pendientes[c.coleccion + '|' + c.id] = c; });
+    var cols = res.colecciones || {};
+    COL_PUENTE.forEach(function (k) {
+      var lista = cols[k];
+      if (!Array.isArray(lista)) return;
+      if (completa) { D[k] = clonar(lista); n += lista.length; return; }
+      lista.forEach(function (r) {
+        if (pendientes[k + '|' + r.id]) return;          // no se pisa un cambio mío aún sin enviar
+        ponerRegistroLocal(k, clonar(r));
+        n++;
+      });
+    });
+    if (completa) {                                      // los cambios pendientes se vuelven a aplicar encima
+      cola.forEach(function (c) { if (c.coleccion !== 'eventos') ponerRegistroLocal(c.coleccion, clonar(c.registro)); });
+    }
+    R.avisoGestor = res.avisoGestor || '';
+    if (!R.avisoGestor && Array.isArray(res.eventos)) {  // el gestor manda: la lista sustituye a la local
+      var estados = {};
+      (D.estados || []).forEach(function (s) { estados[s.id] = s; });
+      D.eventos = res.eventos.map(function (e) {
+        var ev = clonar(e);
+        var p = pendientes['eventos|' + ev.id];
+        var visto = p && p.registro ? p.registro.visto : (estados[ev.id] ? estados[ev.id].visto : null);
+        if (visto) ev.visto = clonar(visto); else delete ev.visto;
+        return ev;
+      });
+    }
+    D.remoto.servidor = res.servidor || D.remoto.servidor;
+    D.remoto.horarios = res.horarios || D.remoto.horarios || {};
+    D.remoto.entorno = res.entorno || D.remoto.entorno || '';
+    if (res.persona && sesion) {
+      sesion.persona = { id: res.persona.id, nombre: res.persona.nombre, papel: res.persona.papel };
+      D.remoto.personaId = sesion.persona.id;
+      guardarSesion();
+    }
+    aplicarMetaCompartida();
+    completar(D);
+    asegurarColPuente(D);
+    guardarCopiaLocal();
+    return n > 0 || antesEventos !== JSON.stringify(D.eventos);
+  }
+
+  function leer(desde) {
+    if (!modoHoja() || !sesion) return Promise.resolve(false);
+    if (desde && (!R.desdeForzado || desde < R.desdeForzado)) R.desdeForzado = desde;
+    if (R.leyendo) { R.otraLectura = true; return R.leyendo; }
+    var completa = !D.remoto || !D.remoto.servidor;
+    var datos = {};
+    if (!completa) datos.desde = R.desdeForzado && R.desdeForzado < D.remoto.servidor ? R.desdeForzado : D.remoto.servidor;
+    R.desdeForzado = '';
+    R.ultimaLectura = Date.now();
+    R.leyendo = pedir('leer', datos).then(function (res) {
+      if (!sesion) return false;
+      var cambio = aplicarLectura(res || {}, completa);
+      R.cargado = true;
+      avisar('datos', { cambio: cambio, completa: completa });
+      avisar('estado');
+      return cambio;
+    }).catch(function (e) {
+      tratarError(e);
+      return false;
+    }).then(function (v) {
+      R.leyendo = null;
+      if (R.otraLectura) { R.otraLectura = false; leer(); }
+      return v;
+    });
+    return R.leyendo;
+  }
+
+  function procesarResultados(lote, res) {
+    var porId = {};
+    (res || []).forEach(function (r) { if (r && r.idCambio) porId[r.idCambio] = r; });
+    var cambio = false, releer = '';
+    var nombre = sesion && sesion.persona ? sesion.persona.nombre : '';
+    lote.forEach(function (c) {
+      var r = porId[c.idCambio];
+      if (!r) return;                                    // sin respuesta: se queda para el siguiente envío
+      quitarDeCola(c.idCambio);
+      var col = c.coleccion;
+      if (r.estado === 'ok') {
+        var l = D[col] || [], i = indicePorId(l, c.id);
+        if (i >= 0 && l[i].mod === c.mod) { l[i].mod = r.mod; if (nombre) l[i].por = nombre; }
+        cola.forEach(function (o) { if (o.coleccion === col && o.id === c.id) o.modAnterior = r.mod; });
+      } else if (r.estado === 'conflicto') {
+        if (col !== 'eventos' && r.actual) ponerRegistroLocal(col, clonar(r.actual));
+        avisar('aviso', { texto: 'Otra persona había cambiado «' + nombreRegistro(r.actual || c.registro) + '» antes que tú. Se ha dejado su versión; revisa y vuelve a hacer tu cambio si hace falta.' });
+        cambio = true;
+      } else if (r.estado === 'error') {
+        avisar('aviso', { texto: r.error || 'No se ha podido guardar un cambio.', error: true });
+        if (col !== 'eventos' && !hayPendiente(col, c.id)) {
+          if (!c.modAnterior) quitarRegistroLocal(col, c.id);   // era nuevo: no existe en la hoja
+          else {                                               // se vuelve a leer tal como está en la hoja
+            var d = new Date(new Date(c.modAnterior).getTime() - 1).toISOString();
+            if (!releer || d < releer) releer = d;
+          }
+        }
+        cambio = true;
+      }
+      // 'repetido': ya estaba aplicado; solo se quita de la cola.
+    });
+    escribirColaLocal(cola);
+    guardarCopiaLocal();
+    if (cambio) avisar('datos', { cambio: true });
+    if (releer) leer(releer);
+  }
+
+  function enviar() {
+    clearTimeout(R.tEnvio);
+    if (!modoHoja() || !sesion || R.enviando || !cola.length) return Promise.resolve();
+    var lote = cola.slice(0, LOTE);
+    R.enviando = true;
+    avisar('estado');
+    return pedir('cambios', {
+      lista: lote.map(function (c) {
+        return { idCambio: c.idCambio, coleccion: c.coleccion, id: c.id, registro: c.registro, modAnterior: c.modAnterior };
+      })
+    }).then(function (res) {
+      R.enviando = false;
+      procesarResultados(lote, res);
+      avisar('estado');
+      if (cola.length) return enviar();
+    }, function (e) {
+      R.enviando = false;
+      if (e && e.codigo === 'OCUPADO') { clearTimeout(R.tOcupado); R.tOcupado = setTimeout(enviar, 5000); }
+      else tratarError(e);
+      avisar('estado');
+    });
+  }
+  function programarEnvio() {
+    clearTimeout(R.tEnvio);
+    R.tEnvio = setTimeout(enviar, 1500);
+  }
+
+  function alVolver() {
+    if (!sesion || document.hidden) return;
+    if (Date.now() - R.ultimaLectura < 5000) return;
+    enviar();
+    leer();
+  }
+  function alConectar() { if (sesion) { enviar(); leer(); } }
+  var escuchando = false;
+  function arrancarRelojes() {
+    pararRelojes();
+    R.relojes.push(setInterval(function () { if (sesion && !document.hidden) leer(); }, 120000));
+    R.relojes.push(setInterval(function () { if (sesion && cola.length) enviar(); }, 60000));
+    if (!escuchando) {
+      escuchando = true;
+      document.addEventListener('visibilitychange', alVolver);
+      window.addEventListener('focus', alVolver);
+      window.addEventListener('online', alConectar);
+    }
+  }
+  function pararRelojes() {
+    R.relojes.forEach(function (t) { clearInterval(t); });
+    R.relojes = [];
+    clearTimeout(R.tEnvio);
+    clearTimeout(R.tOcupado);
+  }
+
   var AlmacenRemoto = {
-    iniciar: function () { throw new Error('Sin conexión configurada (fase A2)'); },
-    guardar: function () { throw new Error('Sin conexión configurada (fase A2)'); },
-    procesarCola: function () { throw new Error('Sin conexión configurada (fase A2)'); }
+    iniciar: function (cb) {
+      sesion = leerSesion();
+      if (sesion && !sesion.token) sesion = null;
+      var d = null, t = null;
+      try { t = localStorage.getItem(claveDatos()); } catch (e) { /* sin almacenamiento */ }
+      if (t) { try { d = JSON.parse(t); } catch (e) { d = null; } }
+      // Solo vale una copia que venga de la hoja (no la de los datos de ejemplo).
+      if (d && d.remoto && sesion) {
+        try { d = completar(migrar(d)); d.remoto = JSON.parse(t).remoto; } catch (e) { d = null; }
+      } else {
+        d = null;
+      }
+      var disp = null;
+      try { var viejo = t ? JSON.parse(t) : null; disp = viejo && viejo.meta ? viejo.meta.dispositivo : null; } catch (e) { disp = null; }
+      D = d ? asegurarColPuente(d) : datosVacios(disp);
+      asegurarDispositivo(D);
+      cola = leerColaLocal();
+      R.cargado = !!(d && d.remoto && d.remoto.servidor);
+      if (cb) cb();
+      if (sesion) {
+        arrancarRelojes();
+        enviar();
+        leer();
+      }
+    },
+    guardar: function () { guardarCopiaLocal(); },
+    /** Guarda la copia local y envía la cola al puente 1,5 s después del último cambio. */
+    procesarCola: function () {
+      guardarCopiaLocal();
+      escribirColaLocal(cola);
+      programarEnvio();
+      avisar('estado');
+    }
   };
 
   function almacen() {
-    return (window.CONFIG && window.CONFIG.API_URL) ? AlmacenRemoto : AlmacenLocal;
+    return modoHoja() ? AlmacenRemoto : AlmacenLocal;
   }
 
   // =====================================================================
@@ -438,6 +751,13 @@
     guardarMeta: function (cambios) {
       if (!cambios || typeof cambios !== 'object') return Datos.meta();
       var c = clonar(cambios);
+      if (modoHoja() && sesion) {
+        // Lo de toda la casa se guarda como ajuste «meta.<clave>»; lo del dispositivo se queda solo aquí.
+        META_COMPARTIDA.forEach(function (k) {
+          if (c[k] === undefined) return;
+          Datos.poner('ajustes', { id: 'meta.' + k, valor: c[k] });
+        });
+      }
       if (Array.isArray(c.modalidades)) {
         D.modalidades = c.modalidades;
         delete c.modalidades;
@@ -543,6 +863,77 @@
 
     historialCola: function () {
       return clonar(historialColaSesion);
+    },
+
+    // ----- Modo hoja (A2) -----
+    modoHoja: modoHoja,
+    haySesion: function () { return !modoHoja() || !!sesion; },
+    persona: function () { return sesion && sesion.persona ? clonar(sesion.persona) : null; },
+    horarios: function () { return clonar((D && D.remoto && D.remoto.horarios) || {}); },
+    suscribir: function (fn) { if (typeof fn === 'function') oyentes.push(fn); },
+    estadoConexion: function () {
+      return {
+        sinConexion: R.sinConexion, enviando: R.enviando, pendientes: cola.length,
+        avisoGestor: R.avisoGestor, cargado: R.cargado, leyendo: !!R.leyendo,
+        entorno: (D && D.remoto && D.remoto.entorno) || ''
+      };
+    },
+    /** Entrar con nombre y clave. La clave solo viaja en esta petición: no se guarda en ningún sitio. */
+    entrar: function (nombre, clave) {
+      if (!modoHoja()) return Promise.resolve(null);
+      return pedir('entrar', { nombre: nombre, clave: clave }).then(function (r) {
+        sesion = { token: r.token, persona: { id: r.persona.id, nombre: r.persona.nombre, papel: r.persona.papel } };
+        guardarSesion();
+        var disp = D && D.meta ? D.meta.dispositivo : null;
+        if (!D || !D.remoto || D.remoto.personaId !== sesion.persona.id || !cola.length) {
+          D = datosVacios(disp);                         // tras entrar: primera lectura completa
+        } else {
+          D.remoto.servidor = '';
+        }
+        D.remoto.personaId = sesion.persona.id;
+        asegurarDispositivo(D);
+        R.cargado = false;
+        guardarCopiaLocal();
+        arrancarRelojes();
+        return leer().then(function () { enviar(); return clonar(sesion.persona); });
+      }, function (e) {
+        if (e && e.red) throw new Error('No se ha podido conectar con la hoja. Revisa la conexión e inténtalo de nuevo.');
+        throw e;
+      });
+    },
+    /** Salir: si quedan cambios sin enviar no sale (salvo forzar = confirmación explícita de perderlos). */
+    salir: function (forzar) {
+      if (!modoHoja()) return Promise.resolve();
+      if (cola.length && !forzar) {
+        var e = new Error('Hay cambios sin guardar.');
+        e.pendientes = cola.length;
+        return Promise.reject(e);
+      }
+      var fin = function () {
+        pararRelojes();
+        var disp = D && D.meta ? D.meta.dispositivo : null;
+        sesion = null;
+        cola = [];
+        quitarClave(claveSesion());               // solo las claves de esta app
+        quitarClave(claveDatos());
+        quitarClave(claveCola());
+        D = datosVacios(disp);
+        memoria = null;
+        R.cargado = false;
+        R.avisoGestor = '';
+        avisar('estado');
+      };
+      return pedir('salir', {}).then(fin, fin);
+    },
+    /** Botón ↻: envía lo pendiente y vuelve a leer. */
+    recargar: function () {
+      if (!modoHoja() || !sesion) return Promise.resolve(false);
+      return enviar().then(function () { return leer(); });
+    },
+    enviarAhora: function () { return enviar(); },
+    personas: function () { return pedir('personas', {}).catch(function (e) { if (e.codigo === 'SESION') sesionCaducada(e.message); throw e; }); },
+    guardarPersona: function (p) {
+      return pedir('personaGuardar', p).catch(function (e) { if (e.codigo === 'SESION') sesionCaducada(e.message); throw e; });
     }
   };
 

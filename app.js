@@ -1,9 +1,20 @@
 /*
- * Casa María Madre – App de Menús · versión 0.3.0 (A1 «Cimientos»)
- * Toda lectura y escritura de datos pasa exclusivamente por window.Datos (datos.js).
+ * Casa María Madre – App de Menús · versión 0.4.0 (A2 «Conectar con la hoja»)
+ * Toda lectura y escritura de datos pasa exclusivamente por window.Datos (datos.js): aquí no hay localStorage ni fetch.
  */
 (function () {
   'use strict';
+
+  var HOJA = !!(window.CONFIG && window.CONFIG.API_URL);
+  var PAPELES = [
+    { id: 'administracion', nombre: 'Administración' },
+    { id: 'supervisora', nombre: 'Supervisora' },
+    { id: 'cocinera', nombre: 'Cocinera' },
+    { id: 'pinche', nombre: 'Pinche' }
+  ];
+  function papelN(id) { var p = PAPELES.filter(function (x) { return x.id === id; })[0]; return p ? p.nombre : (id || ''); }
+  /** En modo demostración se puede todo; en modo hoja, solo administración cambia los ajustes. */
+  function esAdmin() { var p = Datos.persona(); return !HOJA || !!(p && p.papel === 'administracion'); }
 
   function clonar(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
   function ahora() { return new Date().toISOString(); }
@@ -215,6 +226,7 @@
   }
 
   function cambiosEvento(e) {
+    if (!e.visto) return [];
     var v = e.visto || {}, c = [];
     if (v.entrada !== e.entrada || v.salida !== e.salida) c = c.concat(['fechas ' + (v.entrada ? rango({ entrada: v.entrada, salida: v.salida }) : '¿?') + ' → ' + rango(e)]);
     var heV = v.horaEntrada || '', hsV = v.horaSalida || '';
@@ -350,10 +362,28 @@
     };
   }
 
+  function vistoDe(e) {
+    return {
+      entrada: e.entrada, salida: e.salida,
+      horaEntrada: e.horaEntrada || '', horaSalida: e.horaSalida || '',
+      personas: e.personas, estado: e.estado,
+      horaConfirmada: e.horaConfirmada !== false,
+      servicios: clonar(e.servicios || [])
+    };
+  }
+
   function revisarEventos() {
     Datos.lista('eventos').forEach(function (e) {
-      sincronizarComensales(e);
-      generarServicios(e);
+      // Modo hoja: la primera vez que se ve un evento próximo se apunta su «visto» (se guarda en Estado del evento).
+      if (HOJA && !e.visto && e.salida >= hoyT()) {
+        e.visto = vistoDe(e);
+        Datos.poner('eventos', e);
+      }
+      // Modo hoja: los eventos cerrados solo admiten la foto fija (el puente rechaza crear servicios o comensales).
+      if (!(HOJA && eventoBloqueado(e))) {
+        sincronizarComensales(e);
+        generarServicios(e);
+      }
       if (eventoBloqueado(e)) {
         serviciosDe(e.id).forEach(function (s) {
           if (!s.foto) {
@@ -477,7 +507,10 @@
     m.onclick = function (ev) { if (ev.target === m) cerrar(); };
     var f = $('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea', m); if (f) setTimeout(function () { f.focus(); }, 50);
   }
-  function cerrar() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+  function cerrar() {
+    $('#modal').hidden = true; $('#modal').innerHTML = '';
+    if (refrescoPendiente) { refrescoPendiente = false; setTimeout(refrescar, 0); }
+  }
   function pedirTexto(tituloM, etiqueta, valor, fn, alCancelar) {
     modal(tituloM, '<label class="campo"><span>' + esc(etiqueta) + '</span><input class="entrada" id="ptTxt" value="' + esc(valor == null ? '' : valor) + '"></label>' +
       '<p class="error-txt" id="ptErr" hidden></p><div class="fila-btns"><button class="btn borde" id="ptNo">Cancelar</button><button class="btn" id="ptOk">Aceptar</button></div>');
@@ -500,9 +533,16 @@
   // RUTAS
   // =====================================================================
   function render() {
+    refrescoPendiente = false;
     cerrar();
     document.body.classList.remove('modo-cartel');
     document.body.removeAttribute('data-vista');
+    if (HOJA) {
+      var dentro = Datos.haySesion();
+      $('#menu').hidden = !dentro;
+      pintarEstado();
+      if (!dentro) { vEntrar(); return; }
+    }
     var h = (location.hash || '#/panel').slice(2).split('/');
     var r = h[0], a = h[1] ? decodeURIComponent(h[1]) : h[1], b = h[2] ? decodeURIComponent(h[2]) : h[2];
     if (r !== 'elegir') estado.volverEleg = null;
@@ -526,7 +566,8 @@
         case 'menus': marcarMenu('mas'); vMenus(); break;
         case 'sugerencias': marcarMenu('mas'); vSugerencias(); break;
         case 'ayuda': marcarMenu('mas'); vAyuda(); break;
-        case 'gestor-demo': marcarMenu('mas'); vGestorDemo(a); break;
+        case 'gestor-demo': marcarMenu('mas'); if (HOJA) { ir('/mas'); break; } vGestorDemo(a); break;
+        case 'personas': marcarMenu('mas'); vPersonas(a); break;
         default: ir('/panel');
       }
     } catch (err) {
@@ -1949,7 +1990,20 @@
     var rac58 = Datos.ajuste('racion.nino58');
     var rac04 = Datos.ajuste('racion.nino04');
 
-    var html = '<h3>Ajustes</h3><div class="tarjeta fina">' +
+    var html = '';
+    if (HOJA) {
+      var yo = Datos.persona() || {}, st = Datos.estadoConexion();
+      html += '<div class="tarjeta fina"><div class="fila"><span class="izq">Has entrado como <b>' + esc(yo.nombre || '') + '</b><br><span class="sub">' + esc(papelN(yo.papel)) +
+        (st.pendientes ? ' · ' + plural(st.pendientes, 'cambio pendiente de guardar', 'cambios pendientes de guardar') : ' · todo guardado en la hoja') + '</span></span>' +
+        '<button class="btn borde" onclick="A.salir()">Salir</button></div></div>';
+      if (esAdmin()) {
+        html += '<h3>Administración</h3><div class="tarjeta fina">' +
+          fila('/personas', 'Personas', 'Altas, papeles y claves') +
+          filaAcc('A.subirCatalogo()', 'Subir catálogo desde una copia JSON', 'Ingredientes, platos y menús de una copia de seguridad') + '</div>';
+      }
+    }
+    html += '<h3>Ajustes</h3><div class="tarjeta fina">' +
+      (esAdmin() ? '' : '<p class="sub peq" style="margin:6px 0">Solo administración cambia los ajustes.</p>') +
       filaAcc('A.margenGeneral()', 'Margen de compra general', margenGen + ' % sobre las raciones (cada plato puede tener el suyo)') +
       filaAcc("A.editarRacionNino('racion.nino58','Ración de niño 5–8')", 'Ración de niño 5–8', num(rac58, 2) + ' raciones por niño de 5 a 8 años') +
       filaAcc("A.editarRacionNino('racion.nino04','Ración de niño 0–4')", 'Ración de niño 0–4', num(rac04, 2) + ' raciones por niño de 0 a 4 años') +
@@ -1958,9 +2012,9 @@
     html += '<h3>Copia de seguridad</h3><div class="tarjeta fina">' +
       (m.copiaRecomendada ? '<div class="avisos" style="margin:6px 0">Hay cambios importantes desde la última copia.</div>' : '') +
       filaAcc('A.copia()', 'Guardar copia de seguridad', 'Un archivo con TODO. Última: ' + dc) +
-      filaAcc('A.elegirArchivo(\'restaurar\')', 'Restaurar desde copia', 'Deja la app como estaba en la copia (antes guarda lo actual)') +
-      (respaldo ? filaAcc('A.recuperarRespaldo()', 'Deshacer la última restauración', 'Vuelve a como estaba justo antes') : '') +
-      '</div><p class="sub peq">Guarda las copias en <b>APP_MENUS\\copias</b> del ordenador (o envíatelas por WhatsApp o correo desde el móvil).</p>';
+      (HOJA ? '' : filaAcc('A.elegirArchivo(\'restaurar\')', 'Restaurar desde copia', 'Deja la app como estaba en la copia (antes guarda lo actual)')) +
+      (respaldo && !HOJA ? filaAcc('A.recuperarRespaldo()', 'Deshacer la última restauración', 'Vuelve a como estaba justo antes') : '') +
+      '</div><p class="sub peq">' + (HOJA ? 'Los datos están en la hoja de Google, que se copia sola cada noche. Esta copia es un extra para guardar en ' : 'Guarda las copias en ') + '<b>APP_MENUS\\copias</b> del ordenador (o envíatelas por WhatsApp o correo desde el móvil).</p>';
 
     html += '<h3>Exportar para leer (Excel)</h3><div class="tarjeta fina">' +
       filaAcc('A.csv(\'platos\')', 'Platos e ingredientes (CSV)', 'Con alérgenos y familias') +
@@ -1972,14 +2026,15 @@
       fila('/ingredientes', 'Ingredientes', Datos.lista('ingredientes').length + ' ingredientes') +
       fila('/menus', 'Menús guardados', Datos.lista('menus').length + ' menús') +
       fila('/ayuda', 'Ayuda (manual breve)', 'Cómo se usa la app') +
-      filaAcc('A.nombrarDispositivo()', 'Nombre de este dispositivo', (d.nombre || 'sin nombre') + ' · código ' + d.id) + '</div>';
+      (HOJA ? '' : filaAcc('A.nombrarDispositivo()', 'Nombre de este dispositivo', (d.nombre || 'sin nombre') + ' · código ' + d.id)) + '</div>';
 
     if (!CONFIG.API_URL) {
       html += '<h3>Modo demostración</h3><div class="tarjeta fina">' +
         fila('/gestor-demo', 'Eventos de prueba (simula la app de gestión)', 'Para probar cambios de fechas, raciones por servicio, alergias u hora') +
         '<div class="fila toca" onclick="A.restablecer()"><span class="izq"><b style="color:var(--error)">Restablecer datos de ejemplo</b><br><span class="sub">Borra lo que hayas cambiado en este dispositivo</span></span><span class="der">›</span></div></div>';
     }
-    html += '<p class="sub peq" style="text-align:center">' + esc(CONFIG.NOMBRE_CASA) + ' · Menús ' + esc(CONFIG.VERSION) + '<br>Modo demostración: los datos se guardan solo en este dispositivo.</p>';
+    html += '<p class="sub peq" style="text-align:center">' + esc(CONFIG.NOMBRE_CASA) + ' · Menús ' + esc(CONFIG.VERSION) + '<br>' +
+      (HOJA ? 'Datos en la hoja de Google' + (Datos.estadoConexion().entorno === 'pruebas' ? ' de PRUEBAS' : '') + ', a través del puente.' : 'Modo demostración: los datos se guardan solo en este dispositivo.') + '</p>';
     html += '<input type="file" id="archivo" accept=".json,application/json" hidden>';
     pintar(html);
     function fila(r, t, s) { return '<div class="fila toca" onclick="A.ir(\'' + r + '\')"><span class="izq"><b>' + t + '</b><br><span class="sub">' + esc(s) + '</span></span><span class="der">›</span></div>'; }
@@ -2326,6 +2381,190 @@
   }
 
   // =====================================================================
+  // MODO HOJA (A2): entrar, estado de la conexión, personas y carga del catálogo
+  // =====================================================================
+  var refrescoPendiente = false;
+
+  /** Pantallas o momentos en los que no se redibuja solo (para no perder lo que se está escribiendo). */
+  function editandoAhora() {
+    if (!$('#modal').hidden) return true;
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+    if (a && a.isContentEditable) return true;
+    if (cartelEdicion) return true;
+    var h = (location.hash || '').slice(2).split('/');
+    return ['plato-editar', 'ingrediente', 'gestor-demo'].indexOf(h[0]) >= 0 || (h[0] === 'personas' && !!h[1]);
+  }
+  function refrescar() {
+    if (editandoAhora()) { refrescoPendiente = true; return; }
+    var y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }
+
+  function pintarEstado() {
+    if (!HOJA) return;
+    var st = Datos.estadoConexion(), dentro = Datos.haySesion();
+    var g = $('#estadoGuardado'), b = $('#btnRecargar');
+    if (b) b.hidden = !dentro;
+    if (g) {
+      if (dentro && st.pendientes) {
+        g.hidden = false;
+        g.textContent = st.sinConexion ? 'Pendiente de guardar (' + st.pendientes + ')' : 'Guardando…';
+      } else g.hidden = true;
+    }
+    var lineas = [];
+    if (dentro && st.sinConexion) lineas = lineas.concat(['Sin conexión: trabajando con lo último guardado']);
+    if (dentro && st.avisoGestor) lineas = lineas.concat(['No se ha podido leer la app de gestión: ' + st.avisoGestor]);
+    if (dentro && !st.cargado && !st.sinConexion) lineas = lineas.concat(['Cargando los datos de la hoja…']);
+    var av = $('#aviso');
+    av.className = 'aviso ambar';
+    av.textContent = lineas.join(' · ');
+    av.hidden = !lineas.length;
+  }
+
+  var avisosPend = [];
+  function avisoPersona(d) {
+    if (!d || !d.texto) return;
+    if (avisosPend.indexOf(d.texto) < 0) avisosPend = avisosPend.concat([d.texto]);
+    clearTimeout(avisoPersona._t);
+    avisoPersona._t = setTimeout(function () {
+      var textos = avisosPend; avisosPend = [];
+      if (!textos.length) return;
+      if ($('#modal').hidden) {
+        modal('Aviso', textos.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') +
+          '<button class="btn ancho" onclick="A.cerrar()">Entendido</button>');
+      } else {
+        var t = $('#toast'); t.textContent = textos.join(' · '); t.hidden = false;
+        clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 7000);
+      }
+    }, 250);
+  }
+
+  function vEntrar(msg) {
+    document.body.setAttribute('data-vista', 'entrar');
+    $('#menu').hidden = true;
+    titulo('Entrar');
+    pintar('<div class="entrar">' +
+      '<div class="entrar-cab"><img class="entrar-logo" src="icons/logo-casa-maria-madre.png" alt="Casa de Espiritualidad María Madre">' +
+      '<div class="entrar-tit"><b>Menús</b><span class="sub">Cocina · compras · turnos</span></div></div>' +
+      '<form class="tarjeta" id="fEntrar" novalidate>' +
+      '<label class="campo"><span>Nombre</span><input class="entrada" id="eNombre" name="username" autocomplete="username" autocapitalize="words"></label>' +
+      '<label class="campo"><span>Clave</span><input class="entrada" id="eClave" name="password" type="password" autocomplete="current-password"></label>' +
+      '<p class="error-txt" id="eError"' + (msg ? '' : ' hidden') + '>' + esc(msg || '') + '</p>' +
+      '<button class="btn ancho" id="eOk" type="submit">Entrar</button>' +
+      '<p class="sub peq" style="text-align:center;margin:12px 0 0">¿Has olvidado la clave? Pídele una nueva a administración.</p></form>' +
+      '<p class="sub peq entrar-pie">Cada app de la casa tiene sus propias claves.<br>Los datos de los eventos vienen de Gestión y aquí solo se consultan.</p></div>');
+    $('#fEntrar').onsubmit = function (ev) {
+      ev.preventDefault();
+      var n = $('#eNombre').value.trim(), c = $('#eClave').value, err = $('#eError'), btn = $('#eOk');
+      if (!n || !c) { err.textContent = 'Escribe tu nombre y tu clave.'; err.hidden = false; return; }
+      err.hidden = true; btn.disabled = true; btn.textContent = 'Entrando…';
+      Datos.entrar(n, c).then(function () {
+        if ($('#eClave')) $('#eClave').value = '';
+        estado.mesCal = null;
+        if (location.hash && location.hash !== '#/panel') location.hash = '/panel'; else render();
+      }, function (e) {
+        if ($('#eClave')) $('#eClave').value = '';
+        btn.disabled = false; btn.textContent = 'Entrar';
+        err.textContent = (e && e.message) || 'No se ha podido entrar.'; err.hidden = false;
+      });
+    };
+  }
+
+  var cachePersonas = [];
+  function vPersonas(id) {
+    if (!HOJA || !esAdmin()) { ir('/mas'); return; }
+    if (id) { formPersona(id); return; }
+    titulo('Personas', '/mas');
+    pintar('<div class="vacio">Cargando personas…</div>');
+    Datos.personas().then(function (lista) {
+      cachePersonas = lista || [];
+      if (location.hash !== '#/personas') return;
+      var html = '<div class="tarjeta fina">' + (cachePersonas.length ? cachePersonas.slice().sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); }).map(function (p) {
+        return '<div class="fila toca" onclick="A.ir(\'/personas/' + jsq(p.id) + '\')"><span class="izq"><b' + (p.activa ? '' : ' style="color:var(--texto-2);text-decoration:line-through"') + '>' + esc(p.nombre) + '</b><br>' +
+          '<span class="sub">' + esc(papelN(p.papel)) + (p.activa ? '' : ' · no activa') + '</span></span><span class="der">›</span></div>';
+      }).join('') : '<p class="sub">Todavía no hay personas.</p>') + '</div>' +
+        '<button class="btn ancho" onclick="A.ir(\'/personas/nueva\')">+ Nueva persona</button>' +
+        '<p class="sub peq">Solo puede haber una supervisora: si eliges a otra, la anterior pasa a cocinera. Las claves no se ven nunca; si alguien la olvida, ponle una nueva.</p>';
+      pintar(html);
+    }, function (e) {
+      if (location.hash !== '#/personas') return;
+      pintar('<div class="avisos">' + esc(e.red ? 'Sin conexión: la lista de personas solo se puede ver con conexión.' : (e.message || 'No se ha podido leer la lista.')) + '</div>' +
+        '<button class="btn borde ancho" onclick="A.ir(\'/mas\')">Volver</button>');
+    });
+  }
+
+  function formPersona(id) {
+    var nueva = id === 'nueva';
+    var p = nueva ? null : cachePersonas.filter(function (x) { return x.id === id; })[0];
+    if (!nueva && !p) { ir('/personas'); return; }
+    titulo(nueva ? 'Nueva persona' : p.nombre, '/personas');
+    var html = '<form class="tarjeta" id="fPersona" autocomplete="off" novalidate>' +
+      '<label class="campo"><span>Nombre</span><input class="entrada" id="pnNombre" autocomplete="off" value="' + esc(p ? p.nombre : '') + '"></label>' +
+      '<label class="campo"><span>Papel</span><select class="entrada" id="pnPapel">' + PAPELES.map(function (x) {
+        return '<option value="' + x.id + '"' + ((p ? p.papel : 'cocinera') === x.id ? ' selected' : '') + '>' + x.nombre + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="campo"><span>' + (nueva ? 'Clave' : 'Clave nueva (en blanco = no se cambia)') + '</span><input class="entrada" id="pnClave" type="password" autocomplete="new-password"></label>' +
+      '<label class="check"><input type="checkbox" id="pnActiva" ' + (!p || p.activa ? 'checked' : '') + '> Activa (puede entrar)</label>' +
+      '<p class="sub peq">Solo puede haber una supervisora: si eliges «Supervisora», la que lo era pasa a cocinera.</p>' +
+      '<p class="error-txt" id="pnErr" hidden></p><button class="btn ancho" id="pnOk" type="submit">Guardar</button></form>';
+    pintar(html);
+    $('#fPersona').onsubmit = function (ev) {
+      ev.preventDefault();
+      var n = $('#pnNombre').value.trim(), c = $('#pnClave').value, x = $('#pnErr'), btn = $('#pnOk');
+      if (!n) { x.textContent = 'Escribe el nombre.'; x.hidden = false; return; }
+      if (nueva && !c) { x.textContent = 'Una persona nueva necesita clave.'; x.hidden = false; return; }
+      var d = { nombre: n, papel: $('#pnPapel').value, activa: $('#pnActiva').checked };
+      if (!nueva) d.id = p.id;
+      if (c) d.clave = c;
+      $('#pnClave').value = '';
+      btn.disabled = true; x.hidden = true;
+      Datos.guardarPersona(d).then(function () {
+        toast('Persona guardada');
+        ir('/personas');
+      }, function (e) {
+        btn.disabled = false;
+        x.textContent = e.red ? 'Sin conexión: no se ha guardado. Inténtalo con conexión.' : (e.message || 'No se ha podido guardar.');
+        x.hidden = false;
+      });
+    };
+  }
+
+  /** Carga inicial del catálogo (solo administración): ingredientes, platos y menús de una copia JSON. */
+  function subirCatalogo() {
+    if (!HOJA || !esAdmin()) return;
+    leerArchivo(function (x) {
+      var d = x.datos, cols = ['ingredientes', 'platos', 'menus'], nuevos = {}, saltados = 0;
+      cols.forEach(function (k) {
+        var ya = {};
+        Datos.listaTodo(k).forEach(function (r) { ya[r.id] = 1; });
+        var vivosCopia = vivos(d[k]);
+        nuevos[k] = vivosCopia.filter(function (r) { return !ya[r.id]; });
+        saltados += vivosCopia.length - nuevos[k].length;
+      });
+      var total = nuevos.ingredientes.length + nuevos.platos.length + nuevos.menus.length;
+      var resumen = 'Se van a subir ' + plural(nuevos.ingredientes.length, 'ingrediente', 'ingredientes') + ', ' +
+        plural(nuevos.platos.length, 'plato', 'platos') + ', ' + plural(nuevos.menus.length, 'menú', 'menús') + '.';
+      if (!total) {
+        modal('Subir catálogo', '<p>No hay nada nuevo que subir: ' + (saltados ? plural(saltados, 'registro ya estaba', 'registros ya estaban') + ' en la hoja.' : 'la copia no trae ingredientes, platos ni menús.') + '</p>' +
+          '<button class="btn ancho" onclick="A.cerrar()">Entendido</button>');
+        return;
+      }
+      modal('Subir catálogo', '<p><b>' + esc(x.nombre) + '</b></p><p>' + esc(resumen) + '</p>' +
+        (saltados ? '<p class="sub peq">Se saltan ' + plural(saltados, 'registro que ya existe', 'registros que ya existen') + ' con el mismo código.</p>' : '') +
+        '<p class="sub peq">No se suben eventos, servicios ni compras.</p>' +
+        '<div class="fila-btns"><button class="btn borde" onclick="A.cerrar()">Cancelar</button><button class="btn" id="scOk">Subir</button></div>');
+      $('#scOk').onclick = function () {
+        cols.forEach(function (k) { nuevos[k].forEach(function (r) { Datos.poner(k, r); }); });
+        cerrar();
+        toast('Catálogo en camino: se está guardando en la hoja');
+        render();
+      };
+    });
+  }
+
+  // =====================================================================
   // ACCIONES (window.A)
   // =====================================================================
   function quitarDe(sid, curso, pid) {
@@ -2474,6 +2713,7 @@
       });
     },
     margenGeneral: function () {
+      if (!esAdmin()) { toast('Solo administración cambia los ajustes'); return; }
       pedirTexto('Margen de compra general', 'Porcentaje que se añade a las raciones (por ejemplo, 10)', String(margenCompraGeneral()), function (v) {
         var n = parseFloat(String(v).replace(',', '.'));
         if (isNaN(n) || n < 0 || n > 100) { toast('Pon un número entre 0 y 100'); return; }
@@ -2482,6 +2722,7 @@
       });
     },
     editarRacionNino: function (clave, etiqueta) {
+      if (!esAdmin()) { toast('Solo administración cambia los ajustes'); return; }
       var actual = Datos.ajuste(clave);
       pedirTexto(etiqueta, 'Ración equivalente respecto a un adulto (admite decimales con coma, por ejemplo 0,5 o 0)', num(actual, 2), function (v) {
         var n = parseFloat(String(v).replace(',', '.'));
@@ -2535,6 +2776,28 @@
       setTimeout(function () { try { window.print(); } catch (e) { toast('Este visor no permite imprimir: abre la app en el navegador'); } }, 150);
     },
     nuevoPlato: function () { borradorPlato = null; ir('/plato-editar/nuevo'); },
+
+    // Modo hoja
+    salir: function (forzar) {
+      cerrar();
+      Datos.salir(!!forzar).then(function () {
+        estado.mesCal = null;
+        if (location.hash && location.hash !== '#/panel') location.hash = '/panel'; else render();
+      }, function (e) {
+        if (!e || !e.pendientes) { toast((e && e.message) || 'No se ha podido salir'); return; }
+        modal('Cambios sin guardar', '<p>Hay ' + plural(e.pendientes, 'cambio que aún no se ha guardado', 'cambios que aún no se han guardado') + ' en la hoja. Si sales ahora, se perderán.</p>' +
+          '<button class="btn ancho" onclick="A.cerrar();A.enviarAhora()">Intentar guardarlos ahora</button>' +
+          '<div class="fila-btns"><button class="btn borde" onclick="A.cerrar()">Cancelar</button>' +
+          '<button class="btn peligro" onclick="A.salir(true)">Salir y perderlos</button></div>');
+      });
+    },
+    enviarAhora: function () {
+      Datos.enviarAhora().then(function () {
+        var st = Datos.estadoConexion();
+        toast(st.pendientes ? (st.sinConexion ? 'Sin conexión: siguen pendientes (' + st.pendientes + ')' : 'Guardando…') : 'Cambios guardados en la hoja');
+      });
+    },
+    subirCatalogo: subirCatalogo,
 
     // Acciones del simulador de eventos (Eventos de prueba)
     gesServ: function (idx, campo, val) {
@@ -2604,10 +2867,25 @@
   function iniciar() {
     Datos.iniciar(function () {
       var d = dispositivo();
-      revisarEventos();
+      if (!HOJA || Datos.estadoConexion().cargado) revisarEventos();
       $('#tituloCasa').textContent = CONFIG.NOMBRE_CASA + ' · ' + CONFIG.NOMBRE_APP;
       $('#aviso').hidden = !!CONFIG.API_URL;
       $('#aviso').textContent = 'Versión de prueba ' + CONFIG.VERSION + ' · los datos se guardan solo en este dispositivo. Guarda copias en Más.';
+      if (HOJA) {
+        Datos.suscribir(function (tipo, x) {
+          if (tipo === 'estado') { pintarEstado(); return; }
+          if (tipo === 'aviso') { avisoPersona(x); return; }
+          if (tipo === 'sesion') { cerrar(); estado.mesCal = null; render(); if (x && x.mensaje && $('#eError')) { $('#eError').textContent = x.mensaje; $('#eError').hidden = false; } return; }
+          if (tipo === 'datos') {
+            revisarEventos();
+            if (x && (x.cambio || x.completa)) refrescar(); else pintarEstado();
+          }
+        });
+        $('#btnRecargar').onclick = function () {
+          var b = this; b.disabled = true;
+          Datos.recargar().then(function () { b.disabled = false; toast('Actualizado'); }, function () { b.disabled = false; });
+        };
+      }
       $$('#menu button').forEach(function (b) {
         b.onclick = function () {
           if (b.dataset.ir === 'platos') borradorPlato = null;
@@ -2616,7 +2894,7 @@
       });
       window.addEventListener('hashchange', render);
       render();
-      if (!d.nombre && !d.preguntado) {
+      if (!HOJA && !d.nombre && !d.preguntado) {
         d.preguntado = true;
         Datos.guardarMeta({ dispositivo: d });
         setTimeout(function () {
