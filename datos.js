@@ -481,6 +481,7 @@
     }
     D.remoto.servidor = res.servidor || D.remoto.servidor;
     D.remoto.horarios = res.horarios || D.remoto.horarios || {};
+    if (Array.isArray(res.personas)) D.remoto.personas = res.personas.map(function (p) { return { id: p.id, nombre: p.nombre, papel: p.papel, activa: p.activa !== false }; });
     D.remoto.entorno = res.entorno || D.remoto.entorno || '';
     if (res.persona && sesion) {
       sesion.persona = { id: res.persona.id, nombre: res.persona.nombre, papel: res.persona.papel };
@@ -888,6 +889,8 @@
     haySesion: function () { return !modoHoja() || !!sesion; },
     persona: function () { return sesion && sesion.persona ? clonar(sesion.persona) : null; },
     horarios: function () { return clonar((D && D.remoto && D.remoto.horarios) || {}); },
+    /** Personas activas del equipo (id, nombre, papel), tal como llegan en la última lectura. Sin claves. */
+    personasEquipo: function () { return clonar((D && D.remoto && D.remoto.personas) || []); },
     suscribir: function (fn) { if (typeof fn === 'function') oyentes.push(fn); },
     estadoConexion: function () {
       return {
