@@ -2144,64 +2144,135 @@
     s.hidden = !n;
   }
 
+  function pasoNuevo(tipo, motivo) { return { tipo: tipo, por: yoTurnos().nombre, en: ahora(), motivo: motivo || '' }; }
+  function conPaso(t, tipo, motivo) { return (t && Array.isArray(t.pasos) ? t.pasos : []).concat([pasoNuevo(tipo, motivo)]); }
+  /** Todos los pasos de un servicio (también de turnos ya soltados o quitados), del más antiguo al más reciente. */
+  function historialTurno(sid) {
+    var pasos = [];
+    Datos.listaTodo('turnos').forEach(function (t) {
+      if (t.servicio !== sid) return;
+      (t.pasos || []).forEach(function (p) { pasos.push({ tipo: p.tipo, por: p.por, en: p.en, motivo: p.motivo, de: t.nombre }); });
+    });
+    return pasos.sort(function (a, b) { return (a.en || '') < (b.en || '') ? -1 : 1; });
+  }
+  function textoPaso(p) {
+    var yo = yoTurnos().nombre;
+    function n(x) { return x === yo ? 'ti' : x; }
+    var t = { apunta: 'Se apuntó ' + p.de, confirma: 'Confirmado a ' + p.de + ' por ' + n(p.por), suelta: 'Soltado por ' + p.de, quita: p.de + ' quitada por ' + n(p.por) }[p.tipo] || p.tipo;
+    if (p.tipo === 'apunta' && p.de === yo) t = 'Te apuntaste';
+    if (p.tipo === 'suelta' && p.de === yo) t = 'Lo soltaste';
+    return t + ' · ' + momento(p.en) + (p.motivo ? ' · «' + p.motivo + '»' : '');
+  }
+
   function vTurnos() {
     titulo('Turnos de cocina');
-    var pest = estado.tabTurnos || 'libres', yo = yoTurnos();
+    var pest = estado.tabTurnos || 'todos', agr = estado.agrTurnos || 'evento', yo = yoTurnos();
     var todos = serviciosTurnos().map(function (s) { return { s: s, et: estadoTurno(s.id) }; });
     var filtros = {
+      todos: function () { return true; },
       libres: function (x) { return x.et.estado === 'libre'; },
       mios: function (x) { return x.et.turnos.some(function (t) { return t.persona === yo.id; }); },
       confirmar: function (x) { return x.et.estado === 'pendiente' || x.et.estado === 'conflicto'; }
     };
-    var nombres = { libres: 'Libres', mios: 'Míos', confirmar: 'Por confirmar' };
-    var html = '<div class="tabs-turnos">' + ['libres', 'mios', 'confirmar'].map(function (k) {
+    var nombres = { todos: 'Todos', libres: 'Libres', mios: 'Míos', confirmar: 'Por confirmar' };
+    var html = '<div class="tabs-turnos cuatro">' + ['todos', 'libres', 'mios', 'confirmar'].map(function (k) {
       var n = todos.filter(filtros[k]).length;
       return '<button class="' + (pest === k ? 'activo' : '') + '" onclick="A.tabTurnos(\'' + k + '\')"><span>' + nombres[k] + '</span><span class="n">' + n + '</span></button>';
     }).join('') + '</div>';
+    html += '<div class="segmento peq"><button class="' + (agr === 'evento' ? 'activo' : '') + '" onclick="A.agrTurnos(\'evento\')">Por evento</button>' +
+      '<button class="' + (agr === 'dia' ? 'activo' : '') + '" onclick="A.agrTurnos(\'dia\')">Por día</button></div>';
     var lib14 = libresProximos(14);
-    if (pest === 'libres' && lib14) html += '<div class="aviso-turnos"><b>Próximas dos semanas:</b> ' + plural(lib14, 'servicio sin cocinera.', 'servicios sin cocinera.') + '</div>';
+    if ((pest === 'todos' || pest === 'libres') && lib14) html += '<div class="aviso-turnos"><b>Próximas dos semanas:</b> ' + plural(lib14, 'servicio sin cocinera.', 'servicios sin cocinera.') + '</div>';
     if (pest === 'confirmar') {
       html += '<p class="sub peq">' + (quienConfirmaTurnos() === 'cualquiera' ? 'Confirma cualquier compañera (nadie se confirma a sí misma).' : 'Confirman la supervisora y administración (nadie se confirma a sí misma).') + '</p>';
     }
     var lista = todos.filter(filtros[pest]);
     if (!lista.length) {
-      html += '<div class="vacio">' + ({ libres: 'No queda ningún servicio libre.', mios: 'Aún no tienes turnos. Elige en «Libres».', confirmar: 'Nada pendiente de confirmar.' })[pest] + '</div>';
+      html += '<div class="vacio">' + ({ todos: 'No hay comidas ni cenas de eventos confirmados.', libres: 'No queda ningún servicio libre.', mios: 'Aún no tienes turnos. Elige en «Libres».', confirmar: 'Nada pendiente de confirmar.' })[pest] + '</div>';
     }
-    var hor = Datos.horarios() || {}, diaAnt = '';
+    // Grupos (por evento o por día), en orden de primera fecha
+    var grupos = [], idx = {};
     lista.forEach(function (x) {
-      var s = x.s, e = evento(s.evento), tt = textoTurno(s.id);
-      if (s.fecha !== diaAnt) { html += '<h3 class="dia-turnos">' + cap(fechaLarga(s.fecha)) + '</h3>'; diaAnt = s.fecha; }
-      var mio = x.et.turnos.filter(function (t) { return t.persona === yo.id; })[0];
-      var det = num(racionesServicio(s)) + ' raciones' + (comensalesDe(e.id).length ? ' · ' + plural(comensalesDe(e.id).length, 'con alergias', 'con alergias') : '') +
-        (e.horaConfirmada === false ? ' · hora por confirmar' : '');
-      html += '<div class="tarjeta turno"><div class="turno-cab">' +
-        '<div class="turno-hora ' + s.turno + '"><b>' + turnoN(s.turno) + '</b><span>' + esc(hor[s.turno] || '') + '</span></div>' +
-        '<div class="turno-info"><b>' + esc(e.grupo) + '</b><span class="sub">' + esc(det) + '</span>' +
-        '<span class="etq-turno ' + tt.clase + '">' + esc(tt.txt) + '</span></div></div>';
-      if (pest === 'libres') {
-        html += '<button class="btn ancho" onclick="A.meLoQuedo(\'' + jsq(s.id) + '\')">Me lo quedo</button>';
-      } else if (pest === 'mios' && mio) {
-        html += '<button class="btn borde ancho" onclick="A.soltarTurno(\'' + jsq(mio.id) + '\')">Soltar este turno</button>';
-      } else if (pest === 'confirmar') {
-        x.et.turnos.forEach(function (t) {
-          if (!puedoConfirmarTurno(t)) return;
-          var quien = x.et.turnos.length > 1 ? ' a ' + t.nombre : '';
-          html += '<div class="fila-btns"><button class="btn ok" onclick="A.confirmarTurno(\'' + jsq(t.id) + '\')">Confirmar' + esc(quien) + '</button>' +
-            '<button class="btn borde" onclick="A.devolverTurno(\'' + jsq(t.id) + '\')">' + (x.et.turnos.length > 1 ? 'Quitar' + esc(quien) : 'Devolver') + '</button></div>';
+      var k = pest + '|' + (agr === 'evento' ? 'e:' + x.s.evento : 'd:' + x.s.fecha);
+      if (!idx[k]) { idx[k] = { k: k, items: [] }; grupos.push(idx[k]); }
+      idx[k].items.push(x);
+    });
+    var abiertos = Datos.meta().turnosAbiertos || {};
+    var hor = Datos.horarios() || {};
+    grupos.forEach(function (g) {
+      var c = { libre: 0, pend: 0, ok: 0 };
+      g.items.forEach(function (x) { var e = x.et.estado; if (e === 'libre') c.libre++; else if (e === 'confirmado') c.ok++; else c.pend++; });
+      var abierto = abiertos.hasOwnProperty(g.k) ? abiertos[g.k] : (pest !== 'todos' || c.libre + c.pend > 0);
+      var cab;
+      if (agr === 'evento') {
+        var e = evento(g.items[0].s.evento);
+        var f1 = g.items[0].s.fecha, f2 = g.items[g.items.length - 1].s.fecha;
+        cab = '<b>' + esc(e.grupo) + '</b><span class="sub">' + esc(fechaCorta(f1) + (f2 !== f1 ? ' – ' + fechaCorta(f2) : '')) + '</span>';
+      } else {
+        cab = '<b>' + esc(cap(fechaLarga(g.items[0].s.fecha))) + '</b>';
+      }
+      var res = [c.libre ? '<span class="r libre">' + c.libre + ' libre' + (c.libre > 1 ? 's' : '') + '</span>' : '',
+        c.pend ? '<span class="r pend">' + c.pend + ' por confirmar</span>' : '',
+        c.ok ? '<span class="r ok">' + c.ok + ' confirmado' + (c.ok > 1 ? 's' : '') + '</span>' : ''].join('');
+      html += '<div class="grupo-turnos' + (abierto ? ' abierto' : '') + '">' +
+        '<button class="grupo-cab" aria-expanded="' + abierto + '" onclick="A.plegarTurnos(\'' + jsq(g.k) + '\',' + (abierto ? 'false' : 'true') + ')">' +
+        '<span class="flecha" aria-hidden="true">›</span><span class="grupo-tit">' + cab + '</span><span class="grupo-res">' + res + '</span></button>';
+      if (abierto) {
+        var diaAnt = '';
+        g.items.forEach(function (x) {
+          if (agr === 'evento' && x.s.fecha !== diaAnt) { html += '<h4 class="dia-turnos">' + cap(fechaLarga(x.s.fecha)) + '</h4>'; diaAnt = x.s.fecha; }
+          html += tarjetaTurno(x, agr, hor, yo);
         });
-        if (mio && x.et.turnos.length > 1) html += '<button class="btn borde ancho" style="margin-top:8px" onclick="A.soltarTurno(\'' + jsq(mio.id) + '\')">Retirarme</button>';
       }
       html += '</div>';
     });
     pintar(html);
   }
 
+  function tarjetaTurno(x, agr, hor, yo) {
+    var s = x.s, e = evento(s.evento), tt = textoTurno(s.id);
+    var mio = x.et.turnos.filter(function (t) { return t.persona === yo.id; })[0];
+    var nCom = comensalesDe(e.id).length;
+    var det = num(racionesServicio(s)) + ' raciones' + (nCom ? ' · ' + nCom + ' con alergias' : '') + (e.horaConfirmada === false ? ' · hora por confirmar' : '');
+    var hist = historialTurno(s.id);
+    var html = '<div class="tarjeta turno"><div class="turno-cab">' +
+      '<div class="turno-hora ' + s.turno + '"><b>' + turnoN(s.turno) + '</b><span>' + esc(hor[s.turno] || '') + '</span></div>' +
+      '<div class="turno-info"><b>' + esc(agr === 'evento' ? turnoN(s.turno) + ' · ' + e.grupo : e.grupo) + '</b><span class="sub">' + esc(det) + '</span>' +
+      '<span class="etq-turno ' + tt.clase + '">' + esc(tt.txt) + '</span>' +
+      (hist.length ? '<span class="ultimo-paso">' + esc(textoPaso(hist[hist.length - 1])) + '</span>' : '') + '</div></div>';
+    // Acciones según el estado y la persona
+    if (x.et.estado === 'libre') {
+      html += '<button class="btn ancho" onclick="A.meLoQuedo(\'' + jsq(s.id) + '\')">Me lo quedo</button>';
+    } else {
+      var conf = x.et.turnos.filter(function (t) { return t.estado !== 'confirmado' && puedoConfirmarTurno(t); });
+      conf.forEach(function (t) {
+        var quien = x.et.turnos.length > 1 ? ' a ' + t.nombre : '';
+        html += '<div class="fila-btns"><button class="btn ok" onclick="A.confirmarTurno(\'' + jsq(t.id) + '\')">Confirmar' + esc(quien) + '</button>' +
+          '<button class="btn borde" onclick="A.devolverTurno(\'' + jsq(t.id) + '\')">' + (x.et.turnos.length > 1 ? 'Quitar' + esc(quien) : 'Devolver') + '</button></div>';
+      });
+      if (mio) html += '<button class="btn borde ancho" onclick="A.soltarTurno(\'' + jsq(mio.id) + '\')">' + (x.et.turnos.length > 1 ? 'Retirarme' : 'Soltar este turno') + '</button>';
+    }
+    if (hist.length > 1) {
+      html += '<details class="hist-turno"><summary>Historial (' + hist.length + ')</summary><ul>' +
+        hist.slice().reverse().map(function (p) { return '<li>' + esc(textoPaso(p)) + '</li>'; }).join('') + '</ul></details>';
+    }
+    return html + '</div>';
+  }
+
   var accionesTurnos = {
     tabTurnos: function (k) { estado.tabTurnos = k; render(); },
+    agrTurnos: function (k) { estado.agrTurnos = k; render(); },
+    plegarTurnos: function (k, abrir) {
+      var a = Datos.meta().turnosAbiertos || {};
+      a[k] = !!abrir;
+      Datos.guardarMeta({ turnosAbiertos: a });
+      var y = window.scrollY; render(); window.scrollTo(0, y);
+    },
     meLoQuedo: function (sid) {
-      var yo = yoTurnos(), et = estadoTurno(sid);
+      var yo = yoTurnos(), et = estadoTurno(sid), id = idTurno(sid, yo.id);
       if (et.turnos.some(function (t) { return t.persona === yo.id; })) { toast('Ya estás apuntada.'); return; }
-      Datos.poner('turnos', { id: idTurno(sid, yo.id), servicio: sid, persona: yo.id, nombre: yo.nombre, papel: 'titular', estado: 'pendiente', motivo: '' });
+      var antes = porId(Datos.listaTodo('turnos'), id);
+      Datos.poner('turnos', { id: id, servicio: sid, persona: yo.id, nombre: yo.nombre, papel: 'titular', estado: 'pendiente', motivo: '', apuntadoEn: ahora(), pasos: conPaso(antes, 'apunta') });
       toast(et.turnos.length ? 'Apuntada. Ojo: ya había otra persona; hay que decidir quién.' : 'Apuntada. Falta que lo confirmen.');
       render();
     },
@@ -2210,18 +2281,16 @@
       if (!t) return;
       var s = servicio(t.servicio), e = s ? evento(s.evento) : null;
       var que = s ? turnoN(s.turno) + ' del ' + fechaLarga(s.fecha) + (e ? ' · ' + e.grupo : '') : 'este turno';
-      if (t.estado !== 'confirmado') {
-        confirmar('Vas a soltar la ' + que + '. Quedará libre para otra persona.', 'Sí, soltarlo', function () {
-          Datos.borrar('turnos', tid); toast('Turno soltado.'); render();
-        });
-        return;
-      }
-      modal('¿Soltar este turno?', '<p><b>' + esc(cap(que)) + '</b></p><p>Ya estaba <b>confirmado</b>. Si lo sueltas, vuelve a quedar libre, se ve en «Libres» para todas y quien lo coja tendrá que confirmarlo otra vez. Queda anotado en el historial.</p>' +
+      var conf = t.estado === 'confirmado';
+      modal('¿Soltar este turno?', '<p><b>' + esc(cap(que)) + '</b></p><p>' +
+        (conf ? 'Ya estaba <b>confirmado</b>. Si lo sueltas, vuelve a quedar libre, lo ve todo el equipo y quien lo coja tendrá que confirmarlo otra vez.' : 'Quedará libre para otra persona.') +
+        ' Queda anotado en el historial con tu nombre.</p>' +
         '<label class="campo"><span>Motivo (opcional)</span><input class="entrada" id="stMot" placeholder="Por ejemplo: cambio con una compañera"></label>' +
         '<div class="fila-btns"><button class="btn borde" onclick="A.cerrar()">Cancelar</button><button class="btn peligro" id="stOk">Sí, soltarlo</button></div>');
       $('#stOk').onclick = function () {
         var mot = $('#stMot').value.trim();
-        Datos.borrar('turnos', tid, { motivo: mot, soltadoEn: ahora() }); cerrar(); toast('Turno soltado. Vuelve a estar libre.'); render();
+        Datos.borrar('turnos', tid, { motivo: mot, soltadoEn: ahora(), pasos: conPaso(t, 'suelta', mot) });
+        cerrar(); toast('Turno soltado. Vuelve a estar libre.'); render();
       };
     },
     confirmarTurno: function (tid) {
@@ -2229,19 +2298,26 @@
       if (!t || !puedoConfirmarTurno(t)) { toast('No puedes confirmar este turno.'); return; }
       var otros = turnosDe(t.servicio).filter(function (x) { return x.id !== t.id; });
       function hacer() {
-        otros.forEach(function (x) { Datos.borrar('turnos', x.id); });
-        t.estado = 'confirmado'; t.confirmadoPor = yoTurnos().nombre; t.confirmadoEn = ahora();
+        var yo = yoTurnos().nombre;
+        otros.forEach(function (x) { Datos.borrar('turnos', x.id, { quitadoPor: yo, quitadoEn: ahora(), pasos: conPaso(x, 'quita') }); });
+        t.estado = 'confirmado'; t.confirmadoPor = yo; t.confirmadoEn = ahora(); t.pasos = conPaso(t, 'confirma');
         Datos.poner('turnos', t); toast('Turno confirmado: ' + t.nombre + '.'); render();
       }
-      if (otros.length) confirmar('Se confirma a ' + t.nombre + ' y se quita a ' + otros.map(function (x) { return x.nombre; }).join(' y ') + '.', 'Confirmar', hacer);
+      if (otros.length) confirmar('Se confirma a ' + t.nombre + ' y se quita a ' + otros.map(function (x) { return x.nombre; }).join(' y ') + '. Quedará anotado con tu nombre.', 'Confirmar', hacer);
       else hacer();
     },
     devolverTurno: function (tid) {
       var t = Datos.uno('turnos', tid);
       if (!t || !puedoConfirmarTurno(t)) { toast('No puedes cambiar este turno.'); return; }
-      confirmar('Se quita a ' + t.nombre + ' de este servicio' + (turnosDe(t.servicio).length > 1 ? '.' : ' y vuelve a quedar libre.'), 'Sí, quitar', function () {
-        Datos.borrar('turnos', tid); toast('Hecho.'); render();
-      });
+      modal('¿Quitar a ' + t.nombre + '?', '<p>Se quita a <b>' + esc(t.nombre) + '</b> de este servicio' + (turnosDe(t.servicio).length > 1 ? '.' : ' y vuelve a quedar libre.') +
+        ' Queda anotado con tu nombre para que lo podáis hablar.</p>' +
+        '<label class="campo"><span>Motivo (opcional)</span><input class="entrada" id="dvMot" placeholder="Por ejemplo: ya lo tiene otra compañera"></label>' +
+        '<div class="fila-btns"><button class="btn borde" onclick="A.cerrar()">Cancelar</button><button class="btn peligro" id="dvOk">Sí, quitar</button></div>');
+      $('#dvOk').onclick = function () {
+        var mot = $('#dvMot').value.trim();
+        Datos.borrar('turnos', tid, { quitadoPor: yoTurnos().nombre, quitadoEn: ahora(), motivo: mot, pasos: conPaso(t, 'quita', mot) });
+        cerrar(); toast('Hecho.'); render();
+      };
     },
     quienConfirma: function () {
       if (!esAdmin()) { toast('Solo administración cambia los ajustes.'); return; }
