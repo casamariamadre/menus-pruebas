@@ -1,6 +1,6 @@
 /* Sube VERSION en cada cambio para que los móviles se actualicen. */
-var VERSION = 'menuspru-v0.2.1';
-var ARCHIVOS = ['./', 'index.html', 'comun.css', 'styles.css', 'config.js', 'alergenos.js', 'datos-demo.js', 'app.js', 'manifest.webmanifest',
+var VERSION = 'menuspru-v0.3.0';
+var ARCHIVOS = ['./', 'index.html', 'comun.css', 'styles.css', 'config.js', 'alergenos.js', 'datos-demo.js', 'datos.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/logo-casa-maria-madre.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(ARCHIVOS); }).then(function () { return self.skipWaiting(); }));

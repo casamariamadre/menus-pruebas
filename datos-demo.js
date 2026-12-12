@@ -1,15 +1,13 @@
 /*
- * Datos de ejemplo para el MODO DEMOSTRACIÓN (formato 2).
+ * Datos de ejemplo para el MODO DEMOSTRACIÓN (formato 3 · A1).
  * Se cargan la primera vez o al pulsar «Restablecer datos de ejemplo» en Más.
  *
- * Los identificadores de ejemplo son FIJOS (empiezan por «d-»): así, dos dispositivos que
- * parten de los mismos datos de ejemplo no generan duplicados al fusionar.
- * Lo que se cree después lleva un código único por dispositivo.
- *
- * Los EVENTOS imitan lo que llegará de la app de gestión de eventos (solo lectura).
+ * Los identificadores de ejemplo son FIJOS (empiezan por «d-»).
+ * Los EVENTOS imitan el contrato de campos de la app de gestión (solo lectura):
+ * servicios con adultos / niños 5–8 / niños 0–4, alergias anónimas y horaConfirmada.
  */
 window.DATOS_DEMO = function () {
-  var T0 = '2026-11-18T20:00:00.000Z', POR = 'ejemplo';
+  var T0 = '2026-12-12T09:00:00.000Z', POR = 'ejemplo';
   function r(o) { o.mod = T0; o.por = POR; o.borrado = false; return o; }
   var ing = function (id, nombre, unidad, categoria, alergenos, extra) {
     var o = { id: 'd-' + id, nombre: nombre, unidad: unidad, categoria: categoria, alergenos: alergenos || [],
@@ -23,10 +21,21 @@ window.DATOS_DEMO = function () {
     for (var k in (extra || {})) p[k] = extra[k];
     return r(p);
   };
-  var ev = function (id, gid, grupo, tipo, entrada, salida, personas, estado, obs) {
-    var e = { id: 'd-' + id, gestorId: gid, grupo: grupo, tipo: tipo, entrada: entrada, salida: salida, personas: personas,
-      estado: estado, observaciones: obs, origen: 'gestor' };
-    e.visto = { entrada: entrada, salida: salida, personas: personas, estado: estado };
+  var gs = function (fecha, servicio, adultos, ninos58, ninos04) {
+    return { fecha: fecha, servicio: servicio, adultos: adultos, ninos58: ninos58 || 0, ninos04: ninos04 || 0 };
+  };
+  var ev = function (id, gid, grupo, tipo, entrada, salida, personas, estado, obs, servicios, alergias, horaConfirmada) {
+    var hc = horaConfirmada !== false;
+    var servs = servicios || [];
+    var als = alergias || [];
+    var e = {
+      id: 'd-' + id, gestorId: gid, grupo: grupo, tipo: tipo, entrada: entrada, salida: salida, personas: personas,
+      estado: estado, observaciones: obs || '', horaConfirmada: hc, servicios: servs, alergias: als, origen: 'gestor'
+    };
+    e.visto = {
+      entrada: entrada, salida: salida, personas: personas, estado: estado,
+      horaConfirmada: hc, servicios: JSON.parse(JSON.stringify(servs))
+    };
     return r(e);
   };
   var sv = function (eid, fecha, turno, modalidad, pri, seg, pos, esp) {
@@ -36,9 +45,10 @@ window.DATOS_DEMO = function () {
       revisarEsp: false, foto: null });
   };
   return {
-    formato: 'mm-menus', version: 2,
+    formato: 'mm-menus', version: 3,
     meta: { dispositivo: null, ultimaCopia: '', copiaRecomendada: false, margen: 10, registro: [],
       cartelDefecto: { aviso: 'Si tiene alguna alergia o intolerancia, avise al personal de cocina.', pie: '', color: '#85200C', escala: 100, mostrarModalidad: true, leyenda: 'todos' } },
+    ajustes: [],
     modalidades: ['Con carne', 'Ligero', 'Pescado', 'Domingo'],
     propios: ['p:Miel', 'p:Girasol'],
     ingredientes: [
@@ -105,11 +115,41 @@ window.DATOS_DEMO = function () {
       pl('p19', 'Arroz con leche', 'postre', 'dulce', 'aprobado', [['i38', 1]])
     ],
     eventos: [
-      ev('e9', 'R-0931', 'Ejercicios espirituales', 'Alojamiento', '2026-10-23', '2026-10-25', 30, 'Confirmada', ''),
-      ev('e0', 'R-1013', 'Cursillo Cáritas', 'Alojamiento', '2026-11-13', '2026-11-15', 28, 'Confirmada', ''),
-      ev('e1', 'R-1020', 'Emaús', 'Alojamiento', '2026-11-20', '2026-11-22', 42, 'Confirmada', 'Retiro de fin de semana. ALERGIAS: huevo - miel, girasol - soja'),
-      ev('e3', 'R-1025', 'Lectura creyente', 'Día / sala', '2026-11-25', '2026-11-25', 15, 'Confirmada', 'Comida a las 14:00. Uno de ellos es celíaco.'),
-      ev('e2', 'R-1027', 'Confirmación San Pedro', 'Alojamiento', '2026-11-27', '2026-11-29', 35, 'Provisional', 'Llegan hacia las 19:00.')
+      ev('e9', 'R-0931', 'Ejercicios espirituales', 'Alojamiento', '2026-10-23', '2026-10-25', 30, 'Confirmada', '', [
+        gs('2026-10-23', 'cena', 30, 0, 0),
+        gs('2026-10-24', 'comida', 30, 0, 0),
+        gs('2026-10-24', 'cena', 30, 0, 0),
+        gs('2026-10-25', 'comida', 30, 0, 0)
+      ], [], true),
+      ev('e0', 'R-1013', 'Cursillo Cáritas', 'Alojamiento', '2026-11-13', '2026-11-15', 28, 'Confirmada', '', [
+        gs('2026-11-13', 'cena', 28, 0, 0),
+        gs('2026-11-14', 'comida', 28, 0, 0),
+        gs('2026-11-14', 'cena', 28, 0, 0),
+        gs('2026-11-15', 'comida', 28, 0, 0)
+      ], [], true),
+      ev('e1', 'R-1218', 'Emaús mujeres', 'Alojamiento', '2026-12-18', '2026-12-20', 39, 'Confirmada', 'Retiro de fin de semana.', [
+        gs('2026-12-18', 'cena', 36, 2, 1),
+        gs('2026-12-19', 'comida', 36, 2, 1),
+        gs('2026-12-19', 'cena', 36, 2, 1),
+        gs('2026-12-20', 'comida', 34, 2, 0)
+      ], [
+        { alergenos: ['gluten'], otras: '' },
+        { alergenos: ['lacteos'], otras: '' },
+        { alergenos: ['frutos_cascara'], otras: '' }
+      ], true),
+      ev('e3', 'R-1223', 'Lectura creyente', 'Día / sala', '2026-12-23', '2026-12-23', 15, 'Confirmada', 'Comida a mediodía.', [
+        gs('2026-12-23', 'comida', 15, 0, 0)
+      ], [
+        { alergenos: ['gluten'], otras: '' }
+      ], false),
+      ev('e2', 'R-1226', 'Confirmación San Pedro', 'Alojamiento', '2026-12-26', '2026-12-28', 35, 'Provisional', 'Grupo parroquial de confirmación.', [
+        gs('2026-12-26', 'cena', 30, 4, 1),
+        gs('2026-12-27', 'desayuno', 30, 4, 1),
+        gs('2026-12-27', 'comida', 30, 4, 1),
+        gs('2026-12-27', 'cena', 30, 4, 1),
+        gs('2026-12-28', 'desayuno', 30, 4, 1),
+        gs('2026-12-28', 'comida', 30, 4, 1)
+      ], [], true)
     ],
     comensales: [],
     servicios: [
@@ -121,10 +161,10 @@ window.DATOS_DEMO = function () {
       sv('e0', '2026-11-14', 'comida', 'Con carne', 'p1', 'p12', 'p9'),
       sv('e0', '2026-11-14', 'cena', 'Ligero', 'p5', 'p4', 'p9'),
       sv('e0', '2026-11-15', 'comida', 'Domingo', 'p8', 'p7', 'p18'),
-      sv('e1', '2026-11-20', 'cena', 'Ligero', 'p1', 'p2', 'p9', [['A', ['p1', 'p11', 'p9']], ['B', ['p1', 'p16', 'p9']]]),
-      sv('e1', '2026-11-21', 'comida', 'Con carne', 'p3', 'p4', 'p17', [['A', ['p3', 'p11', 'p17']], ['B', ['p3', 'p16', 'p17']]]),
-      sv('e1', '2026-11-21', 'cena', 'Ligero', 'p5', 'p6', 'p9', [['A', []]]),
-      sv('e1', '2026-11-22', 'comida', 'Domingo', 'p8', 'p7', 'p19')
+      sv('e1', '2026-12-18', 'cena', 'Ligero', 'p1', 'p2', 'p9'),
+      sv('e1', '2026-12-19', 'comida', 'Con carne', 'p3', 'p4', 'p17'),
+      sv('e1', '2026-12-19', 'cena', 'Ligero', 'p5', 'p6', 'p9'),
+      sv('e1', '2026-12-20', 'comida', 'Domingo', 'p8', 'p7', 'p19')
     ],
     menus: [
       r({ id: 'd-m1', nombre: 'Comida con carne 1', modalidad: 'Con carne', platos: { primero: ['d-p3'], segundo: ['d-p4'], postre: ['d-p9'] } }),
