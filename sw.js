@@ -1,5 +1,5 @@
 /* Sube VERSION en cada cambio para que los móviles se actualicen. */
-var VERSION = 'menuspru-v0.5.15';
+var VERSION = 'menuspru-v0.5.16';
 var ARCHIVOS = ['./', 'index.html', 'comun.css', 'styles.css', 'config.js', 'alergenos.js', 'datos-demo.js', 'datos.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/logo-casa-maria-madre.png'];
 self.addEventListener('install', function (e) {
