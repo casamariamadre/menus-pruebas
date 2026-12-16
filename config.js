@@ -12,7 +12,7 @@ window.CONFIG = {
   PREFIJO: 'menuspru-',
   NOMBRE_CASA: 'Casa María Madre',
   NOMBRE_APP: 'Menús',
-  VERSION: '0.6.4',
+  VERSION: '0.6.5',
   TRAZAS: true, // 0.5.10: trazas activadas solo en pruebas
   TELEFONO_AVISO: ''
 };
