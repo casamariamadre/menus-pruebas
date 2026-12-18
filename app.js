@@ -745,6 +745,8 @@
         case 'elegir': marcarMenu('eventos'); vElegir(a, b); break;
         case 'cartel': marcarMenu('eventos'); vCartel(a); break;
         case 'hoja': marcarMenu('eventos'); vHojaCocina(a); break;
+        case 'precios': marcarMenu('compras'); vPrecios(); break;
+        case 'ingredientes-tabla': marcarMenu('compras'); vIngTabla(); break;
         case 'compra-imprimir': marcarMenu('compras'); vCompraImprimir(a); break;
         case 'platos': marcarMenu('platos'); if (['platos', 'plato', 'plato-editar'].indexOf(estado.rutaAnt) < 0) estado.arbolPlatos = {}; vPlatos(); break;
         case 'plato': marcarMenu('platos'); vPlato(a); break;
@@ -1102,6 +1104,44 @@
   }
   /** 0.6.8: «Pedidos» marcado a mano (pedido fuera de la app o no hace falta). { estado: 'hecho'|'no', nota, por, fecha } o null. */
   function pedidoMarcado(eid) { var m = Datos.ajuste('meta.pedidos.' + eid); return m && (m.estado === 'hecho' || m.estado === 'no') ? m : null; }
+  // ---------- 0.8.0 · Pedidos por proveedor (preparado → enviado → recibido) y lista de cierre ----------
+  function idPedido(eid, g) { return 'pe-' + eid + '-' + (g === SIN_PROV || !g ? 'sin' : g); }
+  function grupoPed(i) { return i && i.proveedor && nombreProv(i.proveedor) ? i.proveedor : SIN_PROV; }
+  /** Estado de los pedidos de un evento, uno por proveedor: { g, total, sinRev, pide:{ing:cantidad}, reg, estado, cambios } */
+  function pedidosEvento(eid) {
+    var tot = calcularCompra(eid), gr = {};
+    Object.keys(tot).forEach(function (k) {
+      var i = ingC(eid, k); if (!i) return;
+      var g = grupoPed(i), r = lineaCompra(eid, k), x = gr[g] = gr[g] || { g: g, total: 0, sinRev: 0, pide: {} };
+      x.total++; if (!r.despensa) x.sinRev++;
+      if (r.despensa === 'poco' || r.despensa === 'comprar') x.pide[k] = r.ajuste || cantidad(tot[k].total, i.unidad);
+    });
+    // un pedido ya enviado a un proveedor que ha dejado de salir en la compra también cuenta (hay que avisarle)
+    Datos.lista('pedidos').forEach(function (p) { var g = p.proveedor || SIN_PROV; if (p.evento === eid && p.estado && !gr[g]) gr[g] = { g: g, total: 0, sinRev: 0, pide: {} }; });
+    return Object.keys(gr).sort(function (a, b) { return a === SIN_PROV ? 1 : b === SIN_PROV ? -1 : nombreProv(a).localeCompare(nombreProv(b), 'es'); }).map(function (g) {
+      var x = gr[g], reg = Datos.uno('pedidos', idPedido(eid, g)), n = Object.keys(x.pide).length;
+      x.reg = reg && reg.estado ? reg : null; x.n = n; x.cambios = [];
+      if (x.reg) {
+        var f = x.reg.foto || {};
+        Object.keys(x.pide).forEach(function (k) { if (!f[k]) x.cambios.push('+ ' + ingrediente(k).nombre + ' ' + x.pide[k]); else if (f[k] !== x.pide[k]) x.cambios.push(ingrediente(k).nombre + ': ' + f[k] + ' → ' + x.pide[k]); });
+        Object.keys(f).forEach(function (k) { if (!x.pide[k]) x.cambios.push('− ' + ((ingrediente(k) || {}).nombre || 'un producto')); });
+      }
+      x.estado = x.reg ? (x.reg.estado === 'recibido' ? 'recibido' : x.cambios.length ? 'reenviar' : 'enviado') : x.sinRev ? 'revisar' : n ? 'preparado' : 'nada';
+      return x;
+    });
+  }
+  var ETQ_PED = { revisar: ['por revisar', 'pend'], preparado: ['sin enviar', 'pend'], reenviar: ['ha cambiado', 'mal'], enviado: ['✓ enviado', 'ok'], recibido: ['✓ recibido', 'ok'], nada: ['nada que pedir', 'ok'] };
+  function nomGrupoPed(g) { return g === SIN_PROV ? 'Sin proveedor' : nombreProv(g) || 'Proveedor'; }
+  function pedidoHtml(eid, x, bloq) {
+    if (!x || x.estado === 'revisar' || x.estado === 'nada') return '';
+    var ed = puedoProveedores() && !bloq, b = function (a, t, c) { return ed ? '<button class="btn mini' + (c || '') + '" onclick="A.pedEstado(\'' + jsq(eid) + '\',\'' + jsq(x.g) + '\',\'' + a + '\')">' + t + '</button>' : ''; }, p = x.reg;
+    var quien = p ? (p.estado === 'recibido' ? 'Recibido' + (p.recibidoEl ? ' el ' + fechaCorta(p.recibidoEl) : '') + (p.recibidoPor ? ' por ' + p.recibidoPor : '') + ' · enviado ' : 'Enviado ') + (p.enviadoEl ? 'el ' + fechaCorta(p.enviadoEl) : '') + (p.enviadoPor ? ' por ' + p.enviadoPor : '') : 'Preparado: ' + plural(x.n, 'producto', 'productos') + ' sin enviar';
+    return '<div class="ped-estado ' + x.estado + '"><span class="sub peq"><b>' + esc(quien) + '</b></span>' +
+      (x.estado === 'reenviar' ? '<div class="sub peq">Ha cambiado después: ' + esc(x.cambios.join(' · ')) + '</div>' : '') +
+      '<div class="ped-btns">' + (x.estado === 'preparado' ? b('enviado', '✓ Marcar enviado') : x.estado === 'reenviar' ? b('enviado', 'Avisado: guardar el cambio') + b('recibido', 'Recibido', ' borde') : x.estado === 'enviado' ? b('recibido', '✓ Recibido') : '') + (p ? b('deshacer', 'Deshacer', ' borde') : '') + '</div></div>';
+  }
+  function cierreEv(eid) { return Datos.ajuste('meta.cierre.' + eid) || {}; }
+  var CIERRE = [['alergias', 'Alergias revisadas con el grupo'], ['hoja', 'Hoja de cocina impresa']];
   function hitosEvento(e) {
     var f = fechasHitos(e), hoy = hoyT(), prov = e.estado === 'Provisional';
     var servs = serviciosDe(e.id).filter(function (s) { return s.turno === 'comida' || s.turno === 'cena'; });
@@ -1110,12 +1150,14 @@
     var ids = Object.keys(calcularCompra(e.id));
     var sinRev = ids.filter(function (k) { return !lineaCompra(e.id, k).despensa; }).length;
     var marca = pedidoMarcado(e.id), revisada = ids.length > 0 && !sinRev;
-    var tOk = servs.length > 0 && !sinCoc, mOk = servs.length > 0 && !sinMenu, pOk = !!marca || (mOk && revisada);
+    var porEnv = revisada && !marca ? pedidosEvento(e.id).filter(function (x) { return x.estado === 'preparado' || x.estado === 'reenviar'; }) : [];   // 0.8.0
+    var tOk = servs.length > 0 && !sinCoc, mOk = servs.length > 0 && !sinMenu, pOk = !!marca || (mOk && revisada && !porEnv.length);
+    var ci = cierreEv(e.id), tres = tOk && mOk && pOk, faltaC = [tOk ? '' : 'Turnos', mOk ? '' : 'Menú', pOk ? '' : 'Pedidos'].filter(Boolean).join(', ');
     var l = [
       { id: 'turnos', n: 'Turnos', f: f.turnos, ok: tOk, falta: sinCoc ? plural(sinCoc, 'sin cocinera confirmada', 'sin cocinera confirmada') : '' },
       { id: 'menu', n: 'Menú', f: f.menu, ok: mOk, falta: sinMenu ? plural(sinMenu, 'servicio sin menú', 'servicios sin menú') : '' },
-      { id: 'pedidos', n: 'Pedidos', f: f.pedidos, ok: pOk, no: !!marca && marca.estado === 'no', falta: !mOk ? 'falta el menú' : (sinRev ? plural(sinRev, 'línea sin revisar', 'líneas sin revisar') : '') },
-      { id: 'cierre', n: 'Cierre', f: f.cierre, ok: tOk && mOk && pOk, falta: 'cuando estén los otros tres' }
+      { id: 'pedidos', n: 'Pedidos', f: f.pedidos, ok: pOk, no: !!marca && marca.estado === 'no', falta: !mOk ? 'falta el menú' : (sinRev ? plural(sinRev, 'línea sin revisar', 'líneas sin revisar') : porEnv.length ? plural(porEnv.length, 'pedido sin enviar', 'pedidos sin enviar') + ' (' + porEnv.map(function (x) { return nomGrupoPed(x.g); }).join(', ') + ')' : '') },
+      { id: 'cierre', n: 'Cierre', f: f.cierre, ok: !!ci.cerrado && tres, falta: ci.cerrado ? 'ha cambiado después de cerrar: ' + faltaC : tres ? 'se marca a mano' : 'cuando estén los otros tres' }
     ];
     var man = sumaDias(hoy, 1);
     l.forEach(function (h) {
@@ -1133,7 +1175,7 @@
     html += '<div class="hitos">' + l.map(function (h) {
       var cl = h.no ? 'ok no' : h.ok ? 'ok' : h.bloq ? 'bloq' : h.vencido ? 'vencido' : h.pronto ? 'pronto' : 'pend';
       var est = h.no ? 'No hace falta' : h.ok ? '✓ Hecho' : h.bloq ? 'Previsión' : h.vencido ? 'Vencido' : h.pronto ? 'Vence ' + h.pronto : 'Pendiente';
-      var toca = !h.bloq && h.id !== 'cierre', ab = toca && estado.hitoAbierto && estado.hitoAbierto.ev === e.id && estado.hitoAbierto.h === h.id;
+      var toca = !h.bloq, ab = toca && estado.hitoAbierto && estado.hitoAbierto.ev === e.id && estado.hitoAbierto.h === h.id;
       var dentro = '<b>' + h.n + (toca ? ' <span class="flecha-hito" aria-hidden="true">' + (ab ? '▾' : '▸') + '</span>' : '') + '</b><span>' + cap(fechaCorta(h.f)) + '</span><span class="est">' + est + '</span>';
       return toca ? '<button type="button" class="hito toca ' + cl + (ab ? ' abierto' : '') + '" aria-expanded="' + !!ab + '" title="' + esc(h.ok ? '' : h.falta) + '" onclick="A.hito(\'' + jsq(e.id) + '\',\'' + h.id + '\')">' + dentro + '</button>'
         : '<div class="hito ' + cl + '" title="' + esc(h.ok ? '' : h.falta) + '">' + dentro + '</div>';
@@ -1142,6 +1184,7 @@
     if (hab === 'turnos') html += panelHitoTurnos(e);
     if (hab === 'menu') html += panelHitoMenu(e);
     if (hab === 'pedidos') html += panelHitoPedidos(e, l[2]);
+    if (hab === 'cierre') html += panelHitoCierre(e, l);
     var faltas = l.filter(function (h) { return !h.ok && !h.bloq && h.id !== 'cierre' && h.falta; });
     if (faltas.length) html += '<p class="sub peq" style="margin:4px 2px 0">Falta: ' + esc(faltas.map(function (h) { return h.n + ', ' + h.falta; }).join(' · ')) + '</p>';
     if (l[0].bloq) html += '<p class="sub peq" style="margin:4px 2px 0">Reserva provisional: los plazos no vencen hasta que se confirme.</p>';
@@ -1164,6 +1207,17 @@
     return html + '</div>';
   }
   /** 0.6.8: marcar el pedido como hecho (por teléfono, en tienda…) o que no hace falta, sin pasar por la lista de la compra. */
+  /** 0.8.0: lista de cierre. Turnos, Menú y Pedidos salen solos; el resto lo marca la supervisora o administración. */
+  function panelHitoCierre(e, l) {
+    var c = cierreEv(e.id), puede = puedoProveedores() && !eventoBloqueado(e), quien = function (m) { return m ? ' <span class="sub peq">' + esc((m.por || '') + (m.fecha ? ' · ' + fechaCorta(m.fecha) : '')) + '</span>' : ''; };
+    var html = '<div class="panel-hito cierre">' + l.slice(0, 3).map(function (h) { return '<div class="ci-fila ' + (h.ok ? 'ok' : '') + '">' + (h.ok ? '✓' : '○') + ' ' + h.n + (h.ok ? (h.no ? ' <span class="sub peq">no hace falta</span>' : '') : ' <span class="sub peq">' + esc(h.falta || 'pendiente') + '</span>') + '</div>'; }).join('') +
+      CIERRE.map(function (x) { return '<label class="ci-fila check"><input type="checkbox"' + (c[x[0]] ? ' checked' : '') + (puede && !c.cerrado ? '' : ' disabled') + ' onchange="A.cierreMarca(\'' + jsq(e.id) + '\',\'' + x[0] + '\',this.checked)"> ' + x[1] + quien(c[x[0]]) + '</label>'; }).join('');
+    if (c.otros || (puede && !c.cerrado)) html += '<label class="campo" style="margin-top:8px"><span>Otros</span><input class="entrada" id="ciOtros" maxlength="200" value="' + esc(c.otros || '') + '"' + (puede && !c.cerrado ? '' : ' disabled') + ' placeholder="Necesidades de la casa, llaves…" onchange="A.cierreOtros(\'' + jsq(e.id) + '\',this.value)"></label>';
+    if (c.cerrado) html += '<p style="margin:6px 0"><b>✓ Preparación cerrada</b>' + quien(c.cerrado) + (l[3].ok ? '' : '<br><span class="error-txt">' + esc(cap(l[3].falta)) + '</span>') + '</p>';
+    if (puede) html += '<div class="fila-btns"><button class="btn mini' + (c.cerrado ? ' borde' : '') + '" onclick="A.cierreCerrar(\'' + jsq(e.id) + '\',' + !c.cerrado + ')">' + (c.cerrado ? 'Volver a abrir' : '✓ Cerrar la preparación') + '</button></div>';
+    return html + '</div>';
+  }
+  function cierrePoner(eid, f) { if (!puedoProveedores()) { toast('Lo marcan la supervisora o administración.'); return; } var c = cierreEv(eid); f(c); Datos.ponerAjuste('meta.cierre.' + eid, c); renderQuieto(); }
   function panelHitoPedidos(e, h) {
     var m = pedidoMarcado(e.id), puede = puedoProveedores() && !eventoBloqueado(e);
     var ver = '<button class="enlace" onclick="A.ir(\'/compras/' + jsq(e.id) + '\')">Ver la compra ›</button>';
@@ -1173,8 +1227,10 @@
         '<br><span class="sub peq">Marcado por ' + esc(m.por || '—') + (m.fecha ? ' · ' + esc(fechaCorta(m.fecha)) : '') + '</span></p>' +
         '<div class="fila-btns">' + (puede ? '<button class="btn mini borde" onclick="A.pedidoDeshacer(\'' + jsq(e.id) + '\')">Deshacer</button>' : '') + ver + '</div></div>';
     }
-    if (h.ok) return html + '<p class="sub" style="margin:4px 0">✓ Todas las líneas de la compra están revisadas.</p>' + ver + '</div>';
-    if (puede) html += '<p class="sub" style="margin:4px 0 8px">Si el pedido se hace fuera de la app, márcalo aquí. La lista de la compra no cambia.</p>' +
+    var peds = pedidosEvento(e.id);
+    if (peds.length) html += '<div class="ped-lista">' + peds.map(function (x) { var t = ETQ_PED[x.estado]; return '<div class="fila"><span class="izq">' + esc(nomGrupoPed(x.g)) + '</span><span class="nodo-res"><span class="r ' + t[1] + '">' + t[0] + (x.estado === 'revisar' ? ' (' + x.sinRev + ')' : '') + '</span></span></div>'; }).join('') + '</div>';
+    if (h.ok) return html + '<p class="sub" style="margin:4px 0">✓ Compra revisada y pedidos enviados.</p>' + ver + '</div>';
+    if (puede) html += '<p class="sub" style="margin:4px 0 8px">Si todo el pedido se hace fuera de la app, márcalo aquí de una vez. La lista de la compra no cambia.</p>' +
       '<label class="campo"><span>Nota (opcional)</span><input class="entrada" id="phNota" maxlength="120" placeholder="Por teléfono, en la tienda…"></label>' +
       '<div class="fila-btns"><button class="btn mini" onclick="A.pedidoMarcar(\'' + jsq(e.id) + '\',\'hecho\')">✓ Pedido hecho</button>' +
       '<button class="btn mini borde" onclick="A.pedidoMarcar(\'' + jsq(e.id) + '\',\'no\')">No hace falta pedido</button></div>';
@@ -2632,7 +2688,7 @@
   }
   function vIngredientes() {
     titulo('Ingredientes', '/compras');
-    var html = '<div class="btns-arriba"><button class="btn" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button>' + (esAdmin() ? '<button class="btn borde" onclick="A.exportarCatalogo()">Exportar Excel</button><button class="btn borde" onclick="A.importarIng()">Importar Excel</button><a class="btn borde" href="modelo-ingredientes.xlsx" download="Ingredientes_alta_rapida.xlsx">Modelo de alta rápida</a>' : '') + '</div>' +
+    var html = '<div class="btns-arriba"><button class="btn" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button>' + (puedoProveedores() ? '<button class="btn borde" onclick="A.ir(\'/ingredientes-tabla\')">Tabla</button>' : '') + (esAdmin() ? '<button class="btn borde" onclick="A.exportarCatalogo()">Exportar Excel</button><button class="btn borde" onclick="A.importarIng()">Importar Excel</button><a class="btn borde" href="modelo-ingredientes.xlsx" download="Ingredientes_alta_rapida.xlsx">Modelo de alta rápida</a>' : '') + '</div>' +
       '<input class="entrada" id="buscaIng" placeholder="Buscar ingrediente…" style="margin-bottom:10px"><div id="listaIng"></div>';
     pintar(html);
     function lista(q) {
@@ -3313,7 +3369,8 @@
     }).join('') : '<div class="vacio">No hay eventos próximos.</div>');
     html += '<h3>Suministros</h3><div class="tarjeta fina"><div class="fila toca" onclick="A.ir(\'/ingredientes\')"><span class="izq"><b>Ingredientes</b><br><span class="sub">' + Datos.lista('ingredientes').length + ' ingredientes con alérgenos, presentación y sección</span></span><span class="der">›</span></div>' +
       '<div class="fila toca" onclick="A.margenGeneral()"><span class="izq"><b>Margen de compra general</b><br><span class="sub">' + margenGen + ' % sobre las raciones (cada plato puede tener el suyo)</span></span><span class="der">›</span></div>' +
-      '<div class="fila"><span class="izq sub">Proveedores y precios: más adelante</span></div></div>';
+      '<div class="fila toca" onclick="A.ir(\'/precios\')"><span class="izq"><b>Precios</b><br><span class="sub">Compara proveedores en €/kg, €/l o €/ud. y mira lo pagado</span></span><span class="der">›</span></div>' +
+      (puedoProveedores() ? '<div class="fila toca" onclick="A.ir(\'/proveedores\')"><span class="izq"><b>Proveedores</b><br><span class="sub">' + plural(Datos.lista('proveedores').length, 'proveedor', 'proveedores') + ' con teléfono, correo y cómo pedimos</span></span><span class="der">›</span></div>' : '') + '</div>';
     pintar(html);
   }
 
@@ -3343,6 +3400,26 @@
     var c = estado.arbolCompra;
     if (!c || c.eid !== eid || !(navVuelta || estado.rutaAnt === 'compras')) c = estado.arbolCompra = { eid: eid, ab: {}, pasos: false };
     return c;
+  }
+  /** 0.7.0: la compra se agrupa por proveedor o por sección; se recuerda en cada aparato. */
+  var SIN_PROV = '*sinprov*';
+  function compraPorProv() { return Datos.meta().compraPor !== 'seccion'; }
+  function grupoCompra(i) { return compraPorProv() ? (i && i.proveedor && nombreProv(i.proveedor) ? i.proveedor : SIN_PROV) : seccionDe(i); }
+  function nombreGrupo(g) { return !compraPorProv() ? g : g === SIN_PROV ? 'Sin proveedor' : nombreProv(g); }
+  function ordenGrupo(a, b) {
+    if (!compraPorProv()) return ordenCategoria(a, b);
+    if (a === SIN_PROV || b === SIN_PROV) return a === b ? 0 : a === SIN_PROV ? 1 : -1;
+    return nombreProv(a).localeCompare(nombreProv(b), 'es');
+  }
+  /** Dentro de un proveedor, por sección y nombre; dentro de una sección, por nombre. */
+  function ordenLinea(a, b) { return (compraPorProv() ? ordenCategoria(seccionDe(a), seccionDe(b)) : 0) || a.nombre.localeCompare(b.nombre, 'es'); }
+  function telWhats(t) { var n = String(t || '').replace(/[^0-9+]/g, '').replace(/^(\+|00)/, ''); if (/^[67]\d{8}$/.test(n)) return '34' + n; return /^34[67]\d{8}$/.test(n) ? n : ''; }
+  /** Cómo mandar el pedido a un proveedor: WhatsApp (si hay móvil), correo, llamar o copiar el texto. */
+  function botonesProv(eid, pid) {
+    var p = Datos.uno('proveedores', pid); if (!p) return '';
+    var b = function (k, t) { return '<button class="btn mini borde" onclick="A.pedirProv(\'' + jsq(eid) + '\',\'' + jsq(pid) + '\',\'' + k + '\')">' + t + '</button>'; }, tel = p.telefono || p.telefono2;
+    return '<div class="prov-envio"><span class="sub peq">' + esc(['Enviar solo lo de ' + p.nombre, p.canal ? 'pedimos por ' + p.canal : '', p.diaPedido, p.plazoEntrega ? 'entrega ' + p.plazoEntrega : ''].filter(Boolean).join(' · ')) + '</span><div>' +
+      (telWhats(p.telefono) || telWhats(p.telefono2) ? b('whatsapp', 'WhatsApp') : '') + (p.correo ? b('correo', 'Correo') : '') + (tel ? '<a class="btn mini borde" href="tel:' + esc(String(tel).replace(/[^0-9+]/g, '')) + '">Llamar</a>' : '') + b('copiar', 'Copiar') + '</div></div>';
   }
   function cabCompra(eid, sec, nombre, abierto, chip, ok) {
     return '<button class="nodo n1' + (abierto ? ' abierto' : '') + '" aria-expanded="' + abierto + '" onclick="A.compraSec(\'' + jsq(sec) + '\')"><span class="flecha" aria-hidden="true">›</span>' +
@@ -3376,16 +3453,20 @@
     if (ids.length) html += '<details class="pasos"' + (pl.pasos ? ' open' : '') + ' ontoggle="A.compraPasos(this.open)"><summary>Cómo se revisa</summary><div><b>1</b> Mira la despensa y marca cada línea: <span class="chip-m ok">✔ Hay</span> <span class="chip-m poco">◐ Poco</span> <span class="chip-m comprar">✖ Comprar</span></div>' +
       '<div><b>2</b> Ajusta la cantidad si hace falta y añade notas.</div><div><b>3</b> «Enviar pedido» manda solo lo marcado como Poco o Comprar.</div></details>';
     var porSec = {};
-    ids.forEach(function (k) { var i = ingrediente(k); if (!i) return; porSec[seccionDe(i)] = (porSec[seccionDe(i)] || []).concat([k]); });
-    var secs = Object.keys(porSec).sort(ordenCategoria), todas = secs.concat([EXTRAS_SEC]);
+    ids.forEach(function (k) { var i = ingC(eid, k); if (!i) return; var gr = grupoCompra(i); porSec[gr] = (porSec[gr] || []).concat([k]); });
+    var secs = Object.keys(porSec).sort(ordenGrupo), porP = compraPorProv(), todas = secs.concat([EXTRAS_SEC]);
+    var peds = {}; if (porP) pedidosEvento(eid).forEach(function (x) { peds[x.g] = x; });
+    var huerf = porP ? Object.keys(peds).filter(function (g) { return !peds[g].total; }) : [];
+    if (huerf.length) html += '<div class="avisos"><b>⚠︎ Ya no sale nada para:</b> ' + huerf.map(function (g) { return esc(nomGrupoPed(g)) + pedidoHtml(eid, peds[g], bloq); }).join('') + '</div>';
     var nAb = todas.filter(function (x) { return pl.ab[x]; }).length;
     A._secsCompra = todas;
+    if (ids.length) html += '<div class="segmento peq" style="margin-bottom:4px"><button class="' + (porP ? 'activo' : '') + '" onclick="A.compraPor(\'proveedor\')">Por proveedor</button><button class="' + (porP ? '' : 'activo') + '" onclick="A.compraPor(\'seccion\')">Por sección</button></div>';
     html += '<div class="plegar-todo">' + (nAb < todas.length ? '<button class="enlace" onclick="A.compraTodo(true)">Desplegar todo</button>' : '') +
       (nAb ? '<button class="enlace" onclick="A.compraTodo(false)">Plegar todo</button>' : '') + '</div>';
     secs.forEach(function (sec) {
-      var g = porSec[sec].sort(function (a, b) { return ingrediente(a).nombre.localeCompare(ingrediente(b).nombre, 'es'); });
+      var g = porSec[sec].sort(function (a, b) { return ordenLinea(ingrediente(a), ingrediente(b)); }), secAnt = '';
       var hechas = g.filter(function (k) { return lineaCompra(eid, k).despensa; }).length, lista = hechas === g.length, abierto = !!pl.ab[sec];
-      html += '<div class="tarjeta fina bloque-compra">' + cabCompra(eid, sec, sec, abierto, (lista ? '✓ ' : '') + hechas + ' de ' + g.length, lista) + (!abierto ? '' : g.map(function (k) {
+      html += '<div class="tarjeta fina bloque-compra">' + cabCompra(eid, sec, nombreGrupo(sec), abierto, porP && peds[sec] && peds[sec].estado !== 'revisar' ? ETQ_PED[peds[sec].estado][0] : (lista ? '✓ ' : '') + hechas + ' de ' + g.length, porP && peds[sec] ? ETQ_PED[peds[sec].estado][1] === 'ok' : lista) + (!abierto ? '' : (porP ? pedidoHtml(eid, peds[sec], bloq) : '') + (porP && sec !== SIN_PROV && !bloq ? botonesProv(eid, sec) : '') + (porP && sec === SIN_PROV ? '<p class="sub peq">El proveedor se elige en la ficha de cada ingrediente' + (puedoProveedores() ? ' o, más rápido, en la <a href="#/ingredientes-tabla">tabla de ingredientes</a>' : '') + '.</p>' : '') + g.map(function (k) {
         var i = ingC(eid, k), r = lineaCompra(eid, k), t = tot[k];
         var pres = '';
         // 0.6.5: «Pedir a…» cuando hay más de un formato activo
@@ -3395,7 +3476,8 @@
           return '<option value="' + (f.habitual ? '' : esc(f.id)) + '"' + ((i._formato || '') === (f.habitual ? '' : f.id) ? ' selected' : '') + '>' + esc((nombreProv(f.proveedor) || 'Sin proveedor') + ' · ' + (f.presentacion || '') + (pb != null ? ' · ' + euros(pb) + '/' + uBase(i.unidad) : '') + (f.habitual ? ' (habitual)' : '')) + '</option>';
         }).join('') + '</select></label>' : (i.proveedor ? '<span class="sub peq">' + esc(nombreProv(i.proveedor)) + '</span>' : '');
         var cambioMarca = r.marcaRecibida && i.marca && norm(r.marcaRecibida) !== norm(i.marca);
-        return '<div class="compra2' + (r.hecho ? ' hecho' : '') + (r.despensa === 'hay' ? ' tengo' : '') + '">' +
+        var cabSec = porP && seccionDe(i) !== secAnt ? '<div class="sec-prov">' + esc(seccionDe(i)) + '</div>' : ''; secAnt = seccionDe(i);
+        return cabSec + '<div class="compra2' + (r.hecho ? ' hecho' : '') + (r.despensa === 'hay' ? ' tengo' : '') + '">' +
           '<div class="c-cab"><label class="c-hecho"><input type="checkbox" aria-label="Comprado" ' + (r.hecho ? 'checked' : '') + (bloq ? ' disabled' : '') + ' onchange="A.compra(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',\'hecho\',this.checked)"></label>' +
           '<div class="c-nom"><span class="nom">' + esc(i.nombre) + '</span> ' + (i.alergenos.length ? iconosDe(i.alergenos, 'p') : '') +
           '<div class="sub peq">Necesario: <b>' + esc(cantidad(t.total, i.unidad)) + '</b>' + (i.presentacion ? ' <span class="sub">(' + esc(i.presentacion) + ')</span>' : '') + (costeLinea(t.total, i) != null ? ' · ≈ ' + euros(costeLinea(t.total, i)) : '') + (t.especial ? ' · incluye ración especial' : '') + (i.congelado ? ' · congelado' : '') + '</div>' +
@@ -3406,7 +3488,7 @@
           (r.despensa && r.despensa !== 'hay' ? '<div class="dos c-det"><input class="entrada" ' + (bloq ? 'disabled ' : '') + 'value="' + esc(r.ajuste) + '" placeholder="Cantidad: ' + esc(pres || cantidad(t.total, i.unidad)) + '" onchange="A.compra(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',\'ajuste\',this.value)">' +
             '<input class="entrada" ' + (bloq ? 'disabled ' : '') + 'value="' + esc(r.nota) + '" placeholder="Nota (¿girasol para la freidora?)" onchange="A.compra(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',\'nota\',this.value)"></div>' : '') +
           (r.hecho ? '<div class="c-det"><input class="entrada" ' + (bloq ? 'disabled ' : '') + 'value="' + esc(r.marcaRecibida) + '" placeholder="Marca recibida' + (i.marca ? ' (habitual: ' + esc(i.marca) + ')' : '') + '" onchange="A.marcaRecibida(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',this.value)">' +
-            '<input class="entrada" type="number" min="0" step="0.01" inputmode="decimal" ' + (bloq ? 'disabled ' : '') + 'placeholder="Precio por ' + esc(i.presentacion || 'unidad') + (i.precio ? ' (último: ' + euros(i.precio) + ')' : '') + '" onchange="A.precioRecibido(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',this.value)">' +
+            '<input class="entrada" type="number" min="0" step="0.01" inputmode="decimal" ' + (bloq ? 'disabled ' : '') + 'value="' + (r.precioPagado || '') + '" placeholder="Precio por ' + esc(i.presentacion || 'unidad') + (i.precio ? ' (último: ' + euros(i.precio) + ')' : '') + '" onchange="A.precioRecibido(\'' + jsq(eid) + '\',\'' + jsq(k) + '\',this.value)">' +
             (cambioMarca ? '<p class="error-txt">Cambió la marca: revisa los alérgenos de la etiqueta.</p>' : '') + '</div>' : '') +
           '</div>';
       }).join('')) + '</div>';
@@ -3428,35 +3510,39 @@
     titulo('Imprimir compra · ' + nombreEv(e), '/compras/' + eid);
     document.body.classList.add('modo-hoja');
     document.body.classList.add('modo-compra');
-    var tot = calcularCompra(eid), porSec = {};
+    var tot = calcularCompra(eid), porSec = {}, porP = compraPorProv();
     Object.keys(tot).forEach(function (k) {
       var i = ingC(eid, k), r = lineaCompra(eid, k); if (!i || r.despensa === 'hay') return;   // 0.6.5: con el formato elegido
-      (porSec[seccionDe(i)] = porSec[seccionDe(i)] || []).push({ i: i, r: r, t: tot[k] });
+      var gr = grupoCompra(i); (porSec[gr] = porSec[gr] || []).push({ i: i, r: r, t: tot[k] });
     });
     var extras = Datos.lista('extras').filter(function (x) { return x.evento === eid; });
     var html = '<div class="no-imprimir fila-btns" style="margin:0 0 12px"><button class="btn" onclick="A.imprimir()">Imprimir / Guardar PDF</button>' +
       '<button class="btn borde" onclick="A.ir(\'/compras/' + jsq(eid) + '\')">Volver a la compra</button></div>' +
-      '<p class="no-imprimir sub peq">Salen las líneas que no están marcadas «Hay» en despensa, y las líneas libres.</p>';
-    html += '<div class="hoja-cocina"><div class="hc-cab"><div><div class="hc-t">Lista de la compra</div><div class="hc-g">' + esc(nombreEv(e)) + '</div>' +
+      '<p class="no-imprimir sub peq">Salen las líneas que no están marcadas «Hay» en despensa, y las líneas libres. ' + (porP ? 'Una hoja por proveedor.' : 'Agrupadas por sección.') + ' Se cambia en la compra.</p>';
+    var cabeza = '<div class="hc-cab"><div><div class="hc-t">Lista de la compra</div><div class="hc-g">' + esc(nombreEv(e)) + '</div>' +
       '<div class="hc-s">' + cap(fechaLarga(e.entrada)) + (e.salida !== e.entrada ? ' → ' + fechaLarga(e.salida) : '') + ' · ' + e.personas + ' personas</div></div>' +
       '<div class="hc-fecha">Impresa el ' + esc(fechaCorta(hoyT())) + '</div></div>';
     var cab = '<tr><th class="hc-c">Pedido</th><th class="hc-c">Recibido</th><th class="hc-prod">Producto</th><th class="hc-cant">Cantidad</th><th class="hc-boli hc-marca">Marca</th><th class="hc-boli hc-precio">Precio</th><th class="hc-boli hc-notasc">Notas</th></tr>';
-    Object.keys(porSec).sort(ordenCategoria).forEach(function (sec) {
-      var g = porSec[sec].sort(function (a, b) { return a.i.nombre.localeCompare(b.i.nombre, 'es'); });
-      html += '<div class="hc-dia">' + esc(sec) + '</div><table class="hc-tabla hc-compra"><thead>' + cab + '</thead><tbody>' + g.map(function (x) {
+    var firma = '<div class="hc-pie hc-firma">Pedido por: ____________________ Fecha: ___/___/______ &nbsp;&nbsp; Recibido por: ____________________ Fecha: ___/___/______</div>';
+    var grupos = Object.keys(porSec).sort(ordenGrupo), hojas = [];
+    grupos.forEach(function (sec) {
+      var g = porSec[sec].sort(function (a, b) { return ordenLinea(a.i, b.i); }), pv = porP && sec !== SIN_PROV ? Datos.uno('proveedores', sec) : null;
+      var datosP = pv ? [pv.contacto, pv.telefono, pv.telefono2, pv.correo, pv.diaPedido ? 'pedido: ' + pv.diaPedido : '', pv.plazoEntrega ? 'entrega: ' + pv.plazoEntrega : ''].filter(Boolean).join(' · ') : '';
+      hojas.push('<div class="hc-dia">' + esc(nombreGrupo(sec)) + '</div>' + (datosP ? '<div class="hc-prov">' + esc(datosP) + '</div>' : '') + '<table class="hc-tabla hc-compra"><thead>' + cab + '</thead><tbody>' + g.map(function (x) {
         var cant = x.r.ajuste || cantidad(x.t.total, x.i.unidad);
         return '<tr><td class="hc-c">☐</td><td class="hc-c">☐</td><td>' + esc(x.i.nombre) + (x.t.especial ? ' <span class="hc-mod">ración especial</span>' : '') +
           (x.t.platos && x.t.platos.length ? '<div class="hc-para">Para: ' + esc(x.t.platos.map(paraTexto).join(' · ')) + '</div>' : '') +
-          (x.i.proveedor ? '<div class="hc-para">' + esc(nombreProv(x.i.proveedor)) + (x.i.presentacion ? ' · ' + esc(x.i.presentacion) : '') + '</div>' : '') +
+          (porP ? (x.i.presentacion ? '<div class="hc-para">' + esc(x.i.presentacion) + '</div>' : '') : x.i.proveedor ? '<div class="hc-para">' + esc(nombreProv(x.i.proveedor)) + (x.i.presentacion ? ' · ' + esc(x.i.presentacion) : '') + '</div>' : '') +
           (x.r.nota ? '<div class="hc-nota">' + esc(x.r.nota) + '</div>' : '') + '</td><td>' + esc(cant) + '</td><td class="hc-boli">' + esc(x.i.marca || '') + '</td><td class="hc-boli">' +
           (x.i.precio ? '<span class="hc-nota">' + euros(x.i.precio) + '</span>' : '') + '</td><td class="hc-boli"></td></tr>';
-      }).join('') + '</tbody></table>';
+      }).join('') + '</tbody></table>');
     });
-    if (extras.length) html += '<div class="hc-dia">Líneas libres</div><table class="hc-tabla hc-compra"><thead>' + cab + '</thead><tbody>' + extras.map(function (x) {
+    if (extras.length) hojas.push('<div class="hc-dia">Líneas libres</div><table class="hc-tabla hc-compra"><thead>' + cab + '</thead><tbody>' + extras.map(function (x) {
       return '<tr><td class="hc-c">☐</td><td class="hc-c">☐</td><td>' + esc(x.texto) + (x.nota ? '<div class="hc-nota">' + esc(x.nota) + '</div>' : '') + '</td><td>' + esc(x.cantidad || '') + '</td><td class="hc-boli"></td><td class="hc-boli"></td><td class="hc-boli"></td></tr>';
-    }).join('') + '</tbody></table>';
-    if (!Object.keys(porSec).length && !extras.length) html += '<div class="vacio">No hay nada que comprar en esta lista.</div>';
-    html += '<div class="hc-pie hc-firma">Pedido por: ____________________ Fecha: ___/___/______ &nbsp;&nbsp; Recibido por: ____________________ Fecha: ___/___/______</div></div>';
+    }).join('') + '</tbody></table>');
+    if (!Object.keys(porSec).length && !extras.length) hojas.push('<div class="vacio">No hay nada que comprar en esta lista.</div>');
+    // 0.7.0: por proveedor, una hoja para cada uno (con su cabecera y su firma); por sección, todo seguido
+    html += porP ? hojas.map(function (h) { return '<div class="hoja-cocina hoja-prov">' + cabeza + h + firma + '</div>'; }).join('') : '<div class="hoja-cocina">' + cabeza + hojas.join('') + firma + '</div>';
     pintar(html);
   }
   function editarExtra(eid, xid) {
@@ -3499,6 +3585,141 @@
     });
     if (!Object.keys(porSec).length) t += '\n(Nada marcado para comprar)\n';
     return { texto: t, sinRevisar: sinRevisar };
+  }
+  /** 0.7.0: pedido de un solo proveedor, escrito para él (sin el nombre del grupo ni «queda poco»). */
+  function textoProv(eid, pid) {
+    var e = evento(eid), tot = calcularCompra(eid), l = [], sin = 0;
+    Object.keys(tot).forEach(function (k) {
+      var i = ingC(eid, k), r = lineaCompra(eid, k); if (!i || i.proveedor !== pid) return;
+      if (!r.despensa) sin++;
+      if (r.despensa === 'poco' || r.despensa === 'comprar') l.push({ i: i, t: '• ' + i.nombre + ': ' + (r.ajuste || cantidad(tot[k].total, i.unidad)) + (i.presentacion ? ' (' + i.presentacion + ')' : '') + (i.marca ? ' · ' + i.marca : '') + (r.nota ? ' — ' + r.nota : '') });
+    });
+    l.sort(function (a, b) { return ordenLinea(a.i, b.i); });
+    return { n: l.length, sinRevisar: sin, asunto: 'Pedido · ' + CONFIG.NOMBRE_CASA, texto: 'Pedido de ' + CONFIG.NOMBRE_CASA + '\nPara el ' + fechaLarga(e.entrada) + '\n\n' + l.map(function (x) { return x.t; }).join('\n') + '\n\nGracias.' };
+  }
+  function preguntarEnviado(eid, pid) {
+    var x = pedidosEvento(eid).filter(function (y) { return y.g === pid; })[0];
+    if (!puedoProveedores() || !x || x.sinRev || (x.estado !== 'preparado' && x.estado !== 'reenviar') || !$('#modal').hidden) return;
+    confirmar('¿Has enviado el pedido a ' + nombreProv(pid) + '? Queda anotado con tu nombre y la fecha.', 'Sí, marcar enviado', function () { A.pedEstado(eid, pid, 'enviado'); });
+  }
+  function pedirProv(eid, pid, via) {
+    var p = Datos.uno('proveedores', pid), r = textoProv(eid, pid); if (!p) return;
+    if (!r.n) { toast('Marca antes lo que hay que pedir a ' + p.nombre + ' («Poco» o «Comprar»).'); return; }
+    function enviar() {
+      setTimeout(function () { preguntarEnviado(eid, pid); }, via === 'copiar' ? 400 : 900);   // 0.8.0: la app no puede saber si se llegó a enviar
+      if (via === 'copiar') { copiarTexto(r.texto); return; }
+      var u = via === 'correo' ? 'mailto:' + encodeURIComponent(p.correo).replace('%40', '@') + '?subject=' + encodeURIComponent(r.asunto) + '&body=' + encodeURIComponent(r.texto)
+        : 'https://wa.me/' + (telWhats(p.telefono) || telWhats(p.telefono2)) + '?text=' + encodeURIComponent(r.texto);
+      if (via === 'correo') location.href = u; else window.open(u, '_blank', 'noopener');
+    }
+    if (r.sinRevisar) confirmar(plural(r.sinRevisar, 'línea de ' + p.nombre + ' está', 'líneas de ' + p.nombre + ' están') + ' sin revisar y no saldrán en el pedido. ¿Seguir?', 'Seguir', enviar); else enviar();
+  }
+  // =====================================================================
+  // PRECIOS (0.7.0)
+  // =====================================================================
+  function preciosPagados(iid) {
+    return Datos.lista('compras').filter(function (c) { return c.ing === iid && c.precioPagado > 0; }).sort(function (a, b) { return a.pagadoEl < b.pagadoEl ? 1 : -1; });
+  }
+  function vPrecios() {
+    titulo('Precios', '/compras');
+    var todos = Datos.lista('ingredientes'), pag = {};
+    Datos.lista('compras').forEach(function (c) { if (c.precioPagado > 0) pag[c.ing] = 1; });
+    var filas = todos.map(function (i) {
+      var f = formatosDe(i).filter(function (x) { return x.activo !== false; }).map(function (x) { return { f: x, b: precioBase(x, i.unidad) }; }).filter(function (x) { return x.b != null; }).sort(function (a, b) { return a.b - b.b; });
+      return { i: i, f: f };
+    });
+    var con = filas.filter(function (x) { return x.f.length || pag[x.i.id]; }), vario = con.filter(function (x) { return x.f.length > 1; });
+    var mejor = vario.filter(function (x) { var h = x.f.filter(function (y) { return y.f.habitual; })[0]; return h && h.b > x.f[0].b + 1e-9; });
+    var fl = estado.preciosFiltro || 'todos';
+    var html = '<p class="sub">' + con.length + ' de ' + todos.length + ' ingredientes tienen precio. El precio se pone en la ficha, en la tabla o al recibir el pedido.</p>' +
+      '<div class="chips" style="margin-bottom:10px">' + [['todos', 'Todos', con.length], ['varios', 'Con varios precios', vario.length], ['mejor', 'Hay uno más barato', mejor.length]].map(function (x) { return '<button class="chip' + (fl === x[0] ? ' activo' : '') + '" onclick="A.preciosFiltro(\'' + x[0] + '\')">' + x[1] + ' (' + x[2] + ')</button>'; }).join('') + '</div>' +
+      '<input class="entrada" id="buscaPre" placeholder="Buscar ingrediente…" style="margin-bottom:10px"><div id="listaPre"></div>';
+    pintar(html);
+    function lista(q) {
+      q = norm(q); var base = fl === 'varios' ? vario : fl === 'mejor' ? mejor : con, h = '', ab = estado.arbolPre || (estado.arbolPre = {});
+      categoriasConUsadas(todos).forEach(function (cat) {
+        var g = base.filter(function (x) { return (x.i.categoria || 'Otros') === cat && (!q || norm(x.i.nombre).indexOf(q) >= 0); }).sort(function (a, b) { return a.i.nombre.localeCompare(b.i.nombre, 'es'); });
+        if (!g.length) return;
+        var a1 = !!q || fl !== 'todos' || ab.n1 === cat;
+        h += '<button class="nodo n1' + (a1 ? ' abierto' : '') + '" aria-expanded="' + a1 + '" onclick="A.preciosCat(\'' + jsq(cat) + '\')"><span class="flecha" aria-hidden="true">›</span><span class="nodo-tit"><b>' + esc(cat) + '</b></span><span class="nodo-res"><span class="r ok">' + g.length + '</span></span></button>';
+        if (a1) h += '<div class="rama">' + g.map(function (x) {
+          var pg = preciosPagados(x.i.id).slice(0, 4);
+          return '<div class="precio-ing"><button class="enlace" onclick="A.ir(\'/ingrediente/' + jsq(x.i.id) + '\')">' + esc(x.i.nombre) + ' ›</button>' + x.f.map(function (y, n) {
+            return '<div class="precio-f"><span class="izq">' + esc(nombreProv(y.f.proveedor) || 'Sin proveedor') + ' <span class="sub peq">' + esc([y.f.presentacion, euros(y.f.precio), y.f.precioFecha ? fechaCorta(y.f.precioFecha) : ''].filter(Boolean).join(' · ')) + '</span>' +
+              (x.f.length > 1 && n === 0 ? ' <span class="etiqueta modalidad">más barato</span>' : '') + (x.f.length > 1 && y.f.habitual ? ' <span class="etiqueta ok">habitual</span>' : '') + '</span><b>' + euros(y.b) + '/' + uBase(x.i.unidad) + '</b></div>';
+          }).join('') + (pg.length ? '<div class="sub peq">Pagado: ' + pg.map(function (c) { var ev = evento(c.evento); return esc(euros(c.precioPagado) + (c.pagadoPres ? ' ' + c.pagadoPres : '') + (c.pagadoA ? ' · ' + nombreProv(c.pagadoA) : '') + ' (' + fechaCorta(c.pagadoEl) + (ev ? ', ' + nombreEv(ev) : '') + ')'); }).join(' ← ') + '</div>' : '') + '</div>';
+        }).join('') + '</div>';
+      });
+      $('#listaPre').innerHTML = h ? '<div class="arbol">' + h + '</div>' : '<div class="vacio">No hay precios que mostrar.</div>';
+    }
+    $('#buscaPre').value = estado.buscaPre || ''; lista(estado.buscaPre || '');
+    $('#buscaPre').oninput = function () { estado.buscaPre = this.value; lista(this.value); };
+    A._listaPre = lista;
+  }
+  // =====================================================================
+  // TABLA DE INGREDIENTES (0.7.0): una fila por formato, se guarda al salir de la casilla. Los alérgenos, solo en la ficha.
+  // =====================================================================
+  function vIngTabla() {
+    if (!puedoProveedores()) { ir('/ingredientes'); return; }
+    titulo('Tabla de ingredientes', '/ingredientes');
+    var ft = estado.tablaF || (estado.tablaF = { q: '', cat: '', prov: '' }), todos = Datos.lista('ingredientes'), cats = categoriasConUsadas(todos), provs = proveedoresLista();
+    pintar('<p class="sub peq">Cada casilla se guarda al salir de ella. Una fila por formato de compra. La unidad y los alérgenos se cambian en la ficha (toca «›»).</p>' +
+      '<div class="tabla-filtros"><input class="entrada" id="tiQ" placeholder="Buscar…" value="' + esc(ft.q) + '"><select class="entrada" id="tiCat"><option value="">Todas las categorías</option>' + cats.map(function (c) { return '<option' + (ft.cat === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+      '<select class="entrada" id="tiProv"><option value="">Todos los proveedores</option><option value="-"' + (ft.prov === '-' ? ' selected' : '') + '>Sin proveedor</option>' + provs.map(function (p) { return '<option value="' + esc(p.id) + '"' + (ft.prov === p.id ? ' selected' : '') + '>' + esc(p.nombre) + '</option>'; }).join('') + '</select></div><p class="sub peq" id="tiN"></p><div class="tabla-ing"><table><thead><tr><th>Nombre</th><th></th><th>Ud.</th><th>Categoría</th><th>Familia</th><th>Proveedor</th><th>Presentación</th><th>Cantidad</th><th>Precio €</th><th>Fecha</th><th>Marca</th><th>Cong.</th><th>Hoja de necesidades</th><th>Notas</th></tr></thead><tbody id="tiB"></tbody></table></div>');
+    function ops(l, v, vacio) { return (vacio != null ? '<option value="">' + vacio + '</option>' : '') + l.map(function (o) { return '<option value="' + esc(o[0]) + '"' + (o[0] === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); }
+    function inp(c, v, x) { return '<input data-c="' + c + '" value="' + esc(v == null ? '' : v) + '" aria-label="' + c + '"' + (x || '') + '>'; }
+    function filas() {
+      var q = norm(ft.q), n = 0, h = '';
+      Datos.lista('ingredientes').sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); }).forEach(function (i) {
+        if (q && norm(i.nombre).indexOf(q) < 0 && norm(i.familia || '').indexOf(q) < 0) return;
+        if (ft.cat && (i.categoria || 'Otros') !== ft.cat) return;
+        var lf = formatosDe(i);
+        if (ft.prov && !lf.some(function (f) { return ft.prov === '-' ? !f.proveedor : f.proveedor === ft.prov; })) return;
+        n++;
+        lf.sort(function (a, b) { return (b.habitual ? 1 : 0) - (a.habitual ? 1 : 0); }).forEach(function (f, k) {
+          var p = !k;
+          h += '<tr data-i="' + esc(i.id) + '" data-f="' + esc(f.id) + '"' + (p ? '' : ' class="otro"') + '><td class="nom">' + (p ? inp('nombre', i.nombre) : '<span class="sub">〃 ' + esc(i.nombre) + '</span>') + '</td><td><a href="#/ingrediente/' + esc(i.id) + '" aria-label="Abrir la ficha de ' + esc(i.nombre) + '">›</a></td><td>' + esc(i.unidad) + '</td>' +
+            '<td>' + (p ? '<select data-c="categoria" aria-label="categoría">' + ops(cats.map(function (c) { return [c, c]; }), i.categoria) + '</select>' : '') + '</td><td>' + (p ? inp('familia', i.familia) : '') + '</td>' +
+            '<td><select data-c="proveedor" aria-label="proveedor">' + ops(provs.filter(function (x) { return x.activo !== false || x.id === f.proveedor; }).map(function (x) { return [x.id, x.nombre]; }), f.proveedor, '—') + '</select></td>' +
+            '<td>' + inp('presentacion', f.presentacion) + '</td><td>' + inp('cantPres', f.cantPres || '', ' inputmode="decimal" class="n"') + '</td><td>' + inp('precio', f.precio || '', ' inputmode="decimal" class="n"') + '</td><td class="fe">' + esc(f.precioFecha ? legible(f.precioFecha) : '') + '</td><td>' + inp('marca', f.marca) + '</td>' +
+            '<td class="c">' + (p ? '<input type="checkbox" data-c="congelado" aria-label="congelado"' + (i.congelado ? ' checked' : '') + '>' : '') + '</td><td>' + (p ? '<select data-c="hojaNec" aria-label="hoja de necesidades">' + ops(HOJA_NEC.map(function (x) { return [x.id, x.n]; }), i.hojaNec || '', '(no sale)') + '</select>' : '') + '</td><td>' + (p ? inp('notas', i.notas) : '') + '</td></tr>';
+        });
+      });
+      $('#tiB').innerHTML = h; $('#tiN').textContent = plural(n, 'ingrediente', 'ingredientes');
+    }
+    filas();
+    $('#tiQ').oninput = function () { ft.q = this.value; filas(); };
+    $('#tiCat').onchange = function () { ft.cat = this.value; filas(); };
+    $('#tiProv').onchange = function () { ft.prov = this.value; filas(); };
+    $('#tiB').onchange = function (ev) { guardarFilaTabla(ev.target); };
+  }
+  function guardarFilaTabla(el) {
+    var tr = el.closest('tr'), i = tr && Datos.uno('ingredientes', tr.getAttribute('data-i')); if (!i) return;
+    var lf = formatosDe(i), f = lf.filter(function (x) { return x.id === tr.getAttribute('data-f'); })[0]; if (!f) return;
+    var antes = { nombre: i.nombre, marca: f.marca || '', precio: Number(f.precio) || 0, natural: esNatural(i) };
+    function val(c) { var x = tr.querySelector('[data-c="' + c + '"]'); return !x ? undefined : x.type === 'checkbox' ? x.checked : x.value.trim(); }
+    function numero(c) { var t = String(val(c) || '').replace(/\s|€/g, '').replace(',', '.'); return t === '' ? 0 : Number(t); }
+    function mal(txt) { tr.className = tr.className.replace(/ ?(falta|bien)/g, '') + ' falta'; tr.title = txt; toast(txt); }
+    var cant = numero('cantPres'), pre = numero('precio');
+    if (val('nombre') !== undefined) {
+      if (!val('nombre')) { mal('Falta el nombre: no se ha guardado.'); return; }
+      var rep = Datos.lista('ingredientes').filter(function (x) { return x.id !== i.id && norm(x.nombre) === norm(val('nombre')); })[0];
+      if (rep && norm(antes.nombre) !== norm(val('nombre'))) { mal('Ya hay un ingrediente «' + rep.nombre + '»: no se ha guardado.'); return; }
+    }
+    if (!(cant >= 0) || !(pre >= 0)) { mal('Cantidad y precio tienen que ser números: no se ha guardado.'); return; }
+    if (val('presentacion') && !(cant > 0)) { mal('Pon también cuánto trae la presentación (en ' + i.unidad + '): hasta entonces no se guarda la fila.'); return; }
+    if (val('nombre') !== undefined) Object.assign(i, { nombre: val('nombre'), categoria: val('categoria'), familia: val('familia'), congelado: val('congelado'), hojaNec: val('hojaNec'), notas: val('notas') });
+    pre = Math.round(pre * 100) / 100;
+    Object.assign(f, { proveedor: val('proveedor'), presentacion: val('presentacion'), cantPres: cant, marca: val('marca') });
+    if (pre !== antes.precio) { f.precio = pre; f.precioFecha = pre > 0 ? hoyT() : ''; }
+    ponerFormatos(i, lf);
+    // Los alérgenos no se tocan aquí, pero si el cambio puede afectarles el ingrediente queda «sin confirmar»
+    var motivo = f.marca && norm(f.marca) !== norm(antes.marca) ? 'Marca nueva' : antes.natural && !esNatural(i) && !i.revEtiqueta ? 'Ya no es un producto natural' :
+      norm(i.nombre) !== norm(antes.nombre) && alergenosPorNombre(i.nombre).some(function (a) { return (i.alergenos || []).indexOf(a) < 0; }) ? 'Nombre nuevo' : '';
+    if (motivo) { i.revisar = true; i.alFuente = motivo + ' · ' + hoyT(); }
+    Datos.poner('ingredientes', i);
+    tr.className = tr.className.replace(/ ?(falta|bien)/g, '') + ' bien'; tr.title = ''; tr.querySelector('.fe').textContent = f.precioFecha ? legible(f.precioFecha) : '';
+    if (motivo) toast(motivo + ': «' + i.nombre + '» queda con los alérgenos por confirmar.');
   }
   function compartir(eid) {
     var r = textoCompra(eid);
@@ -5371,6 +5592,34 @@
         Datos.borrar('ingredientes', id); A._ing = null; volver('/ingredientes');
       }, true);
     },
+    // 0.7.0: compra por proveedor, precios
+    compraPor: function (m) { if (estado.arbolCompra) estado.arbolCompra.ab = {}; Datos.guardarMeta({ compraPor: m }); renderQuieto(); },
+    pedirProv: pedirProv,
+    // 0.8.0: estado de los pedidos y lista de cierre
+    pedEstado: function (eid, g, est) {
+      if (!puedoProveedores()) { toast('Los pedidos los marcan la supervisora o administración.'); return; }
+      var id = idPedido(eid, g), x = pedidosEvento(eid).filter(function (y) { return y.g === g; })[0] || { pide: {} }, yo = yoTurnos().nombre;
+      var p = Datos.uno('pedidos', id) || { id: id, evento: eid, proveedor: g === SIN_PROV ? '' : g, entrega: '', confirmadoPor: '' };
+      if (est === 'enviado') Object.assign(p, { estado: 'enviado', enviadoEl: hoyT(), enviadoPor: yo, foto: x.pide, recibidoEl: '', recibidoPor: '' });
+      else if (est === 'recibido') Object.assign(p, { estado: 'recibido', recibidoEl: hoyT(), recibidoPor: yo });
+      else if (p.estado === 'recibido') Object.assign(p, { estado: 'enviado', recibidoEl: '', recibidoPor: '' });
+      else Object.assign(p, { estado: '', enviadoEl: '', enviadoPor: '', foto: null });
+      Datos.poner('pedidos', p);
+      toast(est === 'enviado' ? 'Pedido enviado: anotado' : est === 'recibido' ? 'Pedido recibido: marca lo que falte o el precio en cada línea' : 'Deshecho');
+      renderQuieto();
+    },
+    cierreMarca: function (eid, k, v) { cierrePoner(eid, function (c) { if (v) c[k] = { por: yoTurnos().nombre, fecha: hoyT() }; else delete c[k]; }); },
+    cierreOtros: function (eid, v) { cierrePoner(eid, function (c) { c.otros = String(v || '').trim(); }); },
+    cierreCerrar: function (eid, v) {
+      var cerrarYa = function () { cierrePoner(eid, function (c) { if (v) c.cerrado = { por: yoTurnos().nombre, fecha: hoyT() }; else delete c.cerrado; }); };
+      if (!v) { cerrarYa(); return; }
+      var c = cierreEv(eid), l = hitosEvento(evento(eid)).slice(0, 3).filter(function (h) { return !h.ok; }).map(function (h) { return h.n; });
+      if (l.length) { toast('Antes de cerrar faltan: ' + l.join(', ') + '.'); return; }
+      var m = CIERRE.filter(function (x) { return !c[x[0]]; }).map(function (x) { return x[1].toLowerCase(); });
+      if (m.length) confirmar('Sin marcar: ' + m.join(' y ') + '. ¿Cerrar de todas formas?', 'Cerrar', cerrarYa); else cerrarYa();
+    },
+    preciosFiltro: function (f) { estado.preciosFiltro = f; renderQuieto(); },
+    preciosCat: function (c) { var a = estado.arbolPre || (estado.arbolPre = {}); a.n1 = a.n1 === c ? null : c; if (A._listaPre) A._listaPre(estado.buscaPre || ''); },
     // 0.6.9: plegar y desplegar la compra
     compraSec: function (sec) { var c = estado.arbolCompra; if (!c) return; c.ab[sec] = !c.ab[sec]; renderQuieto(); },
     compraTodo: function (abrir) { var c = estado.arbolCompra; if (!c) return; c.ab = {}; if (abrir) (A._secsCompra || []).forEach(function (x) { c.ab[x] = true; }); renderQuieto(); },
@@ -5388,7 +5637,11 @@
       if (!i || !(n > 0)) return;
       var lf = formatosDe(i), fu = formatoDeLinea(eid, k), f = fu ? lf.filter(function (x) { return x.id === fu.id; })[0] : null;
       if (!f) f = lf.filter(function (x) { return x.habitual; })[0] || lf[0];
-      if (f.precio === n) { toast('Mismo precio que el anterior.'); return; }
+      // 0.7.0: lo pagado queda en la línea del evento (con su proveedor, presentación y fecha), para ver cómo cambia
+      var lc = lineaCompra(eid, k, false);
+      Object.assign(lc, { precioPagado: n, pagadoEl: hoyT(), pagadoA: f.proveedor || '', pagadoPres: f.presentacion || '', pagadoCant: Number(f.cantPres) || 0 });
+      Datos.poner('compras', lc);
+      if (f.precio === n) { f.precioFecha = hoyT(); ponerFormatos(i, lf); Datos.poner('ingredientes', i); toast('Mismo precio que el anterior.'); return; }
       var ant = f.precio; f.precio = n; f.precioFecha = hoyT();
       ponerFormatos(i, lf); Datos.poner('ingredientes', i);
       toast('Precio de «' + i.nombre + '»' + (f.proveedor ? ' (' + nombreProv(f.proveedor) + ')' : '') + ' actualizado' + (ant ? ' (antes ' + euros(ant) + ')' : '') + '.');
