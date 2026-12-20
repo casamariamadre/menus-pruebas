@@ -1217,7 +1217,7 @@
     document.body.classList.remove('modo-cartel'); document.body.classList.remove('cartel-varias'); document.body.classList.remove('sin-servicio');
     document.body.classList.remove('modo-hoja');
     document.body.classList.remove('modo-compra');
-    document.body.classList.remove('modo-hermanas');
+    document.body.classList.remove('modo-hermanas'); document.body.classList.remove('dedo');
     document.body.removeAttribute('data-vista');
     if (HOJA) {
       var dentro = Datos.haySesion();
@@ -1252,6 +1252,7 @@
         case 'hoja': marcarMenu('eventos'); vHojaCocina(a); break;
         case 'pasar-hoja': marcarMenu('eventos'); vPasarHoja(a); break;
         case 'precios': marcarMenu('compras'); vPrecios(); break;
+        case 'estadisticas': marcarMenu('panel'); vEstadisticas(); break;
         case 'valoraciones': marcarMenu('panel'); vOpiniones(); break;
         case 'ingredientes-familias': marcarMenu('compras'); vFamIng(); break;
         case 'compra-imprimir': marcarMenu('compras'); vCompraImprimir(a); break;
@@ -1260,7 +1261,7 @@
         case 'plato-editar': marcarMenu('platos'); vPlatoForm(a); break;
         case 'receta': marcarMenu('platos'); vReceta(a); break;
         case 'imprimir-receta': marcarMenu(a === 'plato' ? 'platos' : 'eventos'); vRecetaImprimir(a, b); break;
-        case 'compras': marcarMenu('compras'); a ? vCompra(a) : vCompras(); break;
+        case 'compras': marcarMenu('compras'); if (!a && !regreso && estado.rutaAnt !== 'compras') estado.comprasTodo = false; a ? vCompra(a) : vCompras(); break;
         case 'ingredientes': marcarMenu('compras'); if (!regreso && ['ingredientes', 'ingrediente'].indexOf(estado.rutaAnt) < 0) { estado.arbolIng = {}; estado.buscaIng = ''; } vIngredientes(); break;
         case 'ingrediente': marcarMenu('compras'); vIngredienteForm(a); break;
         case 'mas': marcarMenu('mas'); vMas(); break;
@@ -2222,7 +2223,8 @@
       (P.length ? '<h3>Platos · ' + P.length + '</h3>' + bloque('p', P) : '') + (I.length ? '<h3>Ingredientes · ' + I.length + '</h3><p class="sub peq">Se suman los alérgenos y los proveedores de los dos. No se juntan los que tienen unidades distintas.</p>' + bloque('i', I) : ''));
   }
   function htmlProponerAl(s, i) {
-    var h = '<div class="tarjeta fina prop-al"><span class="sub peq">¿No sabes cuáles? <b>Natural</b> (fruta, verdura, carne, pescado…): por el nombre. <b>Elaborado o comercial</b>: búscalo por nombre y marca (webs de Makro y Unilever, y Open Food Facts).</span>' +
+    var pleg = !!i && 'prAb' in s;   // 0.16.0: en la ficha de uno que ya existe, plegado; con una propuesta a la vista, abierto
+    var h = (pleg ? '<details class="tarjeta fina pleg prop-al"' + (s.prop || s.solo || s.fuente || s.prAb ? ' open' : '') + ' ontoggle="A._ing&&(A._ing.prAb=this.open)"><summary><span class="izq"><b>¿No sabes cuáles?</b><br><span class="sub">' + (i.alFuente ? 'Origen: ' + esc(i.alFuente) : 'Proponer por el nombre o buscar en internet') + '</span></span></summary>' : '<div class="tarjeta fina prop-al">') + '<span class="sub peq">' + (pleg ? '' : '¿No sabes cuáles? ') + '<b>Natural</b> (fruta, verdura, carne, pescado…): por el nombre. <b>Elaborado o comercial</b>: búscalo por nombre y marca (webs de Makro y Unilever, y Open Food Facts).</span>' +
       '<div class="acciones"><button type="button" class="btn mini sec" onclick="A.alNatural()">Por el nombre</button><button type="button" class="btn mini borde" onclick="A.alOFF()">Buscar nombre y marca</button></div>';
     var p = s.prop;
     if (p) {
@@ -2236,7 +2238,7 @@
     } else if (s.solo) h += htmlSolo(s);
     else if (s.fuente) h += '<p class="sub peq" style="margin:6px 0 0">Propuesta aplicada (' + esc(s.fuente) + '). Guarda para conservarla.</p>';
     else if (i && i.alFuente) h += '<p class="sub peq" style="margin:6px 0 0">Alérgenos propuestos: ' + esc(i.alFuente) + '.</p>';
-    return h + '</div>';
+    return h + (pleg ? '</details>' : '</div>');
   }
 
 
@@ -3124,7 +3126,17 @@
       });
       A._motivoEsp = motivo;
       var seg = ps.filter(function (x) { return !motivo[x.p.id]; }), dud = ps.filter(function (x) { return motivo[x.p.id]; });
-      var pinta = function (l) { return '<div class="tarjeta fina">' + l.map(function (x) {
+      // 0.16.0: con muchos platos, primero los usados hace poco y el resto por familias plegadas; al buscar, la lista directa
+      var pinta = function (l) {
+        if (q || l.length <= 8) return pintaL(l);
+        var rec = l.filter(function (x) { return x.u.dias !== null && x.u.dias >= 0 && x.u.dias <= 45; }).sort(function (a, b) { return a.u.dias - b.u.dias; }).slice(0, 4), fams = {};
+        l.forEach(function (x) { var f = x.p.familia ? familiaN(x.p.familia) : 'Sin familia'; (fams[f] = fams[f] || []).push(x); });
+        return (rec.length ? '<h3>Usados hace poco</h3>' + pintaL(rec) : '') + '<h3>Por familia</h3>' + Object.keys(fams).sort(function (a, b) { return a === 'Sin familia' ? 1 : b === 'Sin familia' ? -1 : a.localeCompare(b, 'es'); }).map(function (f) {
+          var puesto = fams[f].some(function (x) { return (esEsp ? yaEsp : yaGrupo).indexOf(x.p.id) >= 0; });
+          return '<details class="tarjeta fina fam-eleg"' + (puesto ? ' open' : '') + '><summary><b>' + esc(f) + '</b><span class="sub">' + fams[f].length + '</span></summary>' + pintaL(fams[f], true) + '</details>';
+        }).join('');
+      };
+      var pintaL = function (l, dentro) { return '<div class="' + (dentro ? '' : 'tarjeta fina') + '">' + l.map(function (x) {
         var ya = esEsp ? yaEsp.indexOf(x.p.id) >= 0 : yaGrupo.indexOf(x.p.id) >= 0;
         var reciente = x.u.dias !== null && x.u.dias <= 7;
         var als = alergenosPlato(x.p);
@@ -3355,7 +3367,7 @@
     var f = estado.filtroPlatos;
     var todosVivos = Datos.lista('platos');
     var cont = function (st) { return todosVivos.filter(function (p) { return p.estado === st; }).length; };
-    var html = segmentoPlatos('platos') + '<div class="btns-arriba"><button class="btn" onclick="A.nuevoPlato()">+ Nuevo plato</button><button class="btn" onclick="A.ir(\'/receta\')">+ Añadir receta</button><button class="btn sec" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button></div>';
+    var html = segmentoPlatos('platos') + '<div class="btns-arriba"><button class="btn" onclick="A.nuevoPlato()">+ Nuevo plato</button><button class="btn borde" onclick="A.ir(\'/receta\')">+ Añadir receta</button><button class="btn borde" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button></div>';
     html += '<input class="entrada" id="buscaPl" placeholder="Buscar plato…" value="' + esc(estado.buscaPlatos) + '" style="margin-bottom:10px">';
     html += '<div class="chips" style="margin-bottom:10px">' + [['todos', 'Todos'], ['aprobado', 'Aprobados'], ['pendiente', 'Pendientes (' + cont('pendiente') + ')'], ['corregir', 'Corregir (' + cont('corregir') + ')']].map(function (x) {
       return '<button class="chip' + (f === x[0] ? ' activo' : '') + '" onclick="A.filtrarPlatos(\'' + x[0] + '\')">' + x[1] + '</button>';
@@ -3471,7 +3483,7 @@
     }
     var b = borradorPlato;
     var margenGen = margenCompraGeneral();
-    titulo(p ? 'Editar plato' : 'Nuevo plato', p ? '/plato/' + p.id : '/platos');
+    titulo(p ? 'Editar plato' : 'Nuevo plato', p ? '/plato/' + p.id : '/platos'); document.body.classList.add('dedo');
     var ingsVivos = Datos.lista('ingredientes');
     var opsIng = '<option value="">Elige ingrediente…</option>' + categoriasConUsadas(ingsVivos).map(function (cat) {
       var g = ingsVivos.filter(function (i) { return (i.categoria || 'Otros') === cat; }).sort(function (x, y) { return x.nombre.localeCompare(y.nombre, 'es'); });
@@ -4143,8 +4155,11 @@
   };
   function vIngredientes() {
     titulo('Ingredientes', '/compras');
-    var html = '<div class="btns-arriba"><button class="btn" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button>' + (puedoProveedores() ? '<button class="btn borde" onclick="A.ir(\'/ingredientes-familias\')">Agrupar por familias</button>' : '') + (esAdmin() ? '<button class="btn borde" onclick="A.exportarCatalogo()">Exportar Excel</button><button class="btn borde" onclick="A.importarIng()">Importar Excel</button><a class="btn borde" href="modelo-ingredientes.xlsx" download="Ingredientes_alta_rapida.xlsx">Modelo de alta rápida</a>' : '') + '</div>' +
-      '<input class="entrada" id="buscaIng" placeholder="Buscar ingrediente…" style="margin-bottom:10px"><div id="listaIng"></div>';
+    // 0.16.0: arriba, buscar y añadir; lo demás, en «Más acciones»
+    var mas = (puedoProveedores() ? '<button class="btn borde" onclick="A.ir(\'/ingredientes-familias\')">Agrupar por familias</button>' : '') +
+      (esAdmin() ? '<button class="btn borde" onclick="A.ir(\'/duplicados\')">Unir repetidos</button><button class="btn borde" onclick="A.exportarCatalogo()">Exportar Excel</button><button class="btn borde" onclick="A.importarIng()">Importar Excel</button><a class="btn borde" href="modelo-ingredientes.xlsx" download="Ingredientes_alta_rapida.xlsx">Modelo de alta rápida</a>' : '');
+    var html = '<div class="btns-arriba"><button class="btn" onclick="A.ir(\'/ingrediente/nuevo\')">+ Nuevo ingrediente</button>' +
+      (mas ? '<details class="mas-acc"><summary>Más acciones</summary><div class="btns-arriba">' + mas + '</div></details>' : '') + '</div><input class="entrada" id="buscaIng" placeholder="Buscar ingrediente…" style="margin-bottom:10px"><div id="listaIng"></div>';
     pintar(html);
     function lista(q) {
       q = norm(q);
@@ -4376,7 +4391,8 @@
     var vis = fm.map(function (f) { return fmVisto(f, b); });
     var conP = vis.filter(function (f) { return f.activo !== false && precioBase(f, b.unidad) != null; });
     var min = conP.length > 1 ? Math.min.apply(null, conP.map(function (f) { return precioBase(f, b.unidad); })) : null;
-    var h = '<h3>Formatos de compra</h3><p class="sub peq" style="margin:0 2px 6px">El mismo producto de distintos proveedores o presentaciones. La compra pide al <b>habitual</b>; en cada pedido se puede cambiar con «Pedir a…».</p><div class="tarjeta fina">';
+    var act = vis.filter(function (f) { return f.activo !== false; }).length;
+    var h = '<details class="tarjeta fina pleg"' + (A._ing && A._ing.fmAb ? ' open' : '') + ' ontoggle="A.fmPleg(this.open)"><summary><span class="izq"><b>Formatos de compra</b><br><span class="sub">' + (act ? plural(act, 'formato', 'formatos') + ' · otros proveedores y presentaciones' : 'Otros proveedores y presentaciones') + '</span></span></summary><p class="sub peq" style="margin:6px 2px">El mismo producto de distintos proveedores o presentaciones. La compra pide al <b>habitual</b>; en cada pedido se puede cambiar con «Pedir a…».</p><div>';
     h += vis.map(function (f) {
       var pb = precioBase(f, b.unidad);
       return '<div class="fila formato' + (f.activo === false ? ' inactivo' : '') + '"><span class="izq"><b>' + esc(nombreProv(f.proveedor) || 'Sin proveedor') + '</b>' +
@@ -4388,12 +4404,12 @@
           (f.habitual ? '' : '<button class="btn mini borde" onclick="A.fmEditar(\'' + jsq(f.id) + '\')">Editar</button>') + '</span>' : '') + '</div>';
     }).join('');
     if (edita) h += '<button class="enlace" onclick="A.fmEditar(\'\')">+ Añadir formato (otro proveedor o presentación)</button>';
-    return h + '</div>';
+    return h + '</div></details>';
   }
   function vIngredienteForm(id) {
     var i = id === 'nuevo' ? null : Datos.uno('ingredientes', id);
     if (id !== 'nuevo' && !i) { ir('/ingredientes'); return; }
-    titulo(i ? i.nombre : 'Nuevo ingrediente', '/ingredientes');
+    titulo(i ? i.nombre : 'Nuevo ingrediente', '/ingredientes'); document.body.classList.add('dedo');
     var campos = ['nombre', 'unidad', 'categoria', 'familia', 'presentacion', 'cantPres', 'precio', 'precioFecha', 'congelado', 'seccion', 'marca', 'revEtiqueta', 'hojaNec', 'proveedor'];
     var b, sel;
     if (A._ing && A._ing.id === id) { b = A._ing.b; sel = A._ing.sel; }
@@ -4407,6 +4423,7 @@
       tr: prevIng && prevIng.tr ? prevIng.tr : (i && i.trazas ? i.trazas.slice() : []),
       fuente: prevIng ? prevIng.fuente : '', off: prevIng ? prevIng.off : '', prop: prevIng ? prevIng.prop : null,
       solo: prevIng ? prevIng.solo : null, tocado: prevIng ? prevIng.tocado : null, manual: prevIng ? prevIng.manual : false,   // 0.9.9
+      fmAb: !!(prevIng && prevIng.fmAb), prAb: prevIng ? prevIng.prAb : !i,   // 0.16.0: lo desplegado se recuerda mientras se edita
       fm: prevIng && prevIng.fm ? prevIng.fm : formatosDe(i || {}).map(function (f) { return f; }) };   // 0.6.5: formatos de compra (copia de trabajo)
     var fm = A._ing.fm, fh = fm.filter(function (f) { return f.habitual; })[0] || fm[0], editaF = puedoProveedores();
     var usos = i ? usosIngrediente(i.id) : 0;
@@ -5027,7 +5044,10 @@
     var hoy = hoyT();
     var margenGen = margenCompraGeneral();
     var prox = Datos.lista('eventos').filter(function (e) { return eventoConMenu(e) && !esSeguidor(e.id) && evU(e).salida >= hoy; }).map(evU).sort(function (a, b) { return a.entrada < b.entrada ? -1 : 1; });
-    var html = '<h3>Pedido por evento</h3>' + (prox.length ? prox.map(function (e) {
+    // 0.16.0: los próximos 30 días (o el siguiente, si no hay ninguno); el resto, con «Ver más»
+    var cerca = prox.filter(function (e) { return e.entrada <= sumaDias(hoy, 30); }), todos = prox.length; if (!cerca.length) cerca = prox.slice(0, 1);
+    if (!estado.comprasTodo) prox = cerca;
+    var html = '<h3>Pedido por evento' + (todos > cerca.length && !estado.comprasTodo ? ' · próximos 30 días' : '') + '</h3>' + (prox.length ? prox.map(function (e) {
       var d = fechaD(e.entrada), tot = calcularCompra(e.id), ids = Object.keys(tot);
       var rev = ids.filter(function (k) { return lineaCompra(e.id, k).despensa; }).length;
       var hechos = ids.filter(function (k) { return lineaCompra(e.id, k).hecho; }).length;
@@ -5035,6 +5055,7 @@
         '<div class="info"><b>' + esc(nombreEv(e)) + '</b><div class="sub">' + rango(e) + ' · ' + e.personas + ' personas</div><div class="sub">' +
         (ids.length ? ids.length + ' ingredientes · ' + rev + ' revisados en despensa · ' + hechos + ' comprados' : 'Sin menús todavía') + '</div></div></button>';
     }).join('') : '<div class="vacio">No hay eventos próximos.</div>');
+    if (todos > cerca.length) html += '<button class="btn borde ancho" onclick="A.comprasTodo()">' + (estado.comprasTodo ? 'Ver solo los próximos' : 'Ver más (' + (todos - cerca.length) + ')') + '</button>';
     html += '<h3>Suministros</h3><div class="tarjeta fina"><div class="fila toca" onclick="A.ir(\'/ingredientes\')"><span class="izq"><b>Ingredientes</b><br><span class="sub">' + Datos.lista('ingredientes').length + ' ingredientes con alérgenos, presentación y sección</span></span><span class="der">›</span></div>' +
       '<div class="fila toca" onclick="A.margenGeneral()"><span class="izq"><b>Margen de compra general</b><br><span class="sub">' + margenGen + ' % sobre las raciones (cada plato puede tener el suyo)</span></span><span class="der">›</span></div>' +
       '<div class="fila toca" onclick="A.ir(\'/precios\')"><span class="izq"><b>Precios</b><br><span class="sub">Compara proveedores en €/kg, €/l o €/ud. y mira lo pagado</span></span><span class="der">›</span></div>' +
@@ -5527,12 +5548,19 @@
       return '<div class="fila toca" onclick="A.ir(\'/cartel/' + jsq(e.id) + '\')"><span class="izq"><b>' + esc(nombreEv(e)) + '</b><br><span class="sub">' + rango(e) + '</span></span><span class="der">Cartel ›</span></div>';
     }).join('') + '</div>';
 
-    // ---------- Estadísticas ----------
+    html += '<h3>Estadísticas</h3><div class="tarjeta fina"><div class="fila toca" id="verEst" onclick="A.ir(\'/estadisticas\')"><span class="izq"><b>Ver las estadísticas</b><br><span class="sub">Raciones, platos más servidos, cómo fue al servir, alergias, coste' + (veOpiniones() ? ' y valoraciones' : '') + '</span></span><span class="der">›</span></div></div>';
+    pintar(html);
+  }
+
+  /** 0.16.0: las estadísticas, en su pantalla. El Panel queda para lo de hoy. */
+  function vEstadisticas() {
+    titulo('Estadísticas', '/panel');
+    var hoy = hoyT(), svVivos = serviciosVivos(), html = '';
     var per = periodoActual();
     var anios = {};
     eventosTodos().forEach(function (e) { anios[e.entrada.slice(0, 4)] = 1; });
     anios[hoy.slice(0, 4)] = 1;
-    html += '<h3>Estadísticas</h3><div class="tarjeta fina"><div class="chips">' + [['mes', 'Este mes'], ['trimestre', 'Trimestre'], ['anio', 'Año'], ['todo', 'Todo']].map(function (x) {
+    html += '<div class="tarjeta fina"><div class="chips">' + [['mes', 'Este mes'], ['trimestre', 'Trimestre'], ['anio', 'Año'], ['todo', 'Todo']].map(function (x) {
       return '<button class="chip' + (estado.periodo === x[0] ? ' activo' : '') + '" onclick="A.periodo(\'' + x[0] + '\')">' + x[1] + '</button>';
     }).join('') + (estado.periodo === 'anio' ? '<select class="entrada" style="width:auto;min-height:36px;padding:4px 8px" onchange="A.anio(this.value)">' + Object.keys(anios).sort().map(function (a) {
       return '<option' + (String(estado.anio || hoy.slice(0, 4)) === a ? ' selected' : '') + '>' + a + '</option>';
@@ -5651,7 +5679,7 @@
     return l.map(servComun).filter(function (s) { if (v[s.id]) return false; v[s.id] = 1; return true; });
   }
   function vOpiniones() {
-    titulo('Valoraciones', '/panel');
+    titulo('Valoraciones', '/estadisticas');
     var per = periodoActual();
     pintar('<div class="vacio">Leyendo las valoraciones…</div>');
     cargarOpi(function (mal) {
@@ -5729,6 +5757,7 @@
     var adm = HOJA && esAdmin(), prov = puedoProveedores();
     var solo = esAdmin() ? '' : '<p class="sub peq" style="margin:6px 0">Solo administración cambia los ajustes.</p>';
     var lAl = prov ? alProximos() : [], nAl = lAl.filter(function (x) { return x.usos.length; }).length;
+    html += '<h3>Uso diario</h3>';   // 0.16.0
     html += grupo('al', 'Alérgenos', 'Por confirmar, en tabla y pedir a proveedores', nAl ? nAl + ' por confirmar' : '', !prov ? '' :
       fila('/alergenos', 'Alérgenos por confirmar', nAl ? nAl + ' en los próximos menús' : 'Nada en los próximos menús') +
       fila('/alergenos-tabla', 'Alérgenos en tabla', 'Todos los ingredientes a la vez: filtrar, marcar en fila y proponer en bloque') +
@@ -5744,6 +5773,11 @@
       fila('/desayuno', 'Desayuno estándar', desayunoTexto()) +
       fila('/necesidades', 'Necesidades de la casa', 'Lo que falta esta semana: desayunos, droguería, habitaciones…') +
       fila('/necesidades-hoja', 'Imprimir hoja de necesidades', 'Para entregar en mano a las hermanas (A4, dos caras)'));
+    html += grupo('ayu', 'Ayuda', 'Cómo se usa, sugerencias y fallos', pend ? plural(pend, 'pendiente', 'pendientes') : '',
+      fila('/ayuda', 'Ayuda (manual breve)', 'Cómo se usa la app') +
+      fila('/sugerencias', 'Sugerencia o fallo', 'Anota lo que falla o falta' + (pend ? ' · ' + pend + ' pendientes' : '')) +
+      (HOJA ? '' : filaAcc('A.nombrarDispositivo()', 'Nombre de este dispositivo', (d.nombre || 'sin nombre') + ' · código ' + d.id)));
+    html += '<h3>Configuración</h3>';
     html += grupo('per', adm ? 'Personas y turnos' : 'Turnos', adm ? 'Altas, quién confirma, plazos y lo que ven las cocineras' : 'Quién confirma los turnos', '',
       (adm ? fila('/personas', 'Personas', 'Altas, papeles y claves') : solo) +
       filaAcc('A.quienConfirma()', 'Quién confirma los turnos', quienConfirmaTurnos() === 'cualquiera' ? 'Cualquier otra compañera' : 'La supervisora (y administración)') +
@@ -5765,10 +5799,6 @@
         filaAcc('A.subirCatalogo()', 'Subir catálogo desde una copia JSON', 'Ingredientes, platos y menús de una copia de seguridad') : '') +
       filaAcc('A.csv(\'platos\')', 'Platos e ingredientes (CSV)', 'Solo para leer: con alérgenos y familias') +
       filaAcc('A.csv(\'menus\')', 'Menús por evento (CSV)', 'Solo para leer: día, servicio, platos y raciones'));
-    html += grupo('ayu', 'Ayuda', 'Cómo se usa, sugerencias y fallos', pend ? plural(pend, 'pendiente', 'pendientes') : '',
-      fila('/ayuda', 'Ayuda (manual breve)', 'Cómo se usa la app') +
-      fila('/sugerencias', 'Sugerencia o fallo', 'Anota lo que falla o falta' + (pend ? ' · ' + pend + ' pendientes' : '')) +
-      (HOJA ? '' : filaAcc('A.nombrarDispositivo()', 'Nombre de este dispositivo', (d.nombre || 'sin nombre') + ' · código ' + d.id)));
     if (!CONFIG.API_URL) html += grupo('demo', 'Modo demostración', 'Eventos de prueba y datos de ejemplo', '',
       fila('/gestor-demo', 'Eventos de prueba (simula la app de gestión)', 'Para probar cambios de fechas, raciones por servicio, alergias u hora') +
       '<div class="fila toca" onclick="A.restablecer()"><span class="izq"><b style="color:var(--error)">Restablecer datos de ejemplo</b><br><span class="sub">Borra lo que hayas cambiado en este dispositivo</span></span><span class="der">›</span></div>');
@@ -7063,8 +7093,8 @@
   var refrescoPendiente = false;
 
   /** Pantallas o momentos en los que no se redibuja solo (para no perder lo que se está escribiendo). */
-  function editandoAhora() {
-    if (!$('#modal').hidden) return true;
+  function editandoAhora(salvoAvisos) {
+    if (!$('#modal').hidden && !(salvoAvisos && $('#modal #agOk, #modal #atOk'))) return true;   // 0.16.0: los avisos por leer no impiden actualizar: vuelven a salir
     var a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
     if (a && a.isContentEditable) return true;
@@ -7279,6 +7309,8 @@
     hojaDia: hojaDia,
     filtrarPlatos: function (f) { estado.filtroPlatos = f; if (location.hash !== '#/platos') location.hash = '/platos'; else render(); },
     periodo: function (p) { estado.periodo = p; render(); },
+    fmPleg: function (ab) { if (A._ing) A._ing.fmAb = ab; },
+    comprasTodo: function () { var y = window.scrollY; estado.comprasTodo = !estado.comprasTodo; vCompras(); window.scrollTo(0, y); },
     anio: function (a) { estado.anio = +a; render(); },
     vistoEvento: function (eid) {
       var e = evento(eid);
@@ -7883,16 +7915,16 @@
   }
   window.A.ponerVersion = function (b) {
     var a = document.activeElement; if (a && a.type === 'search') a.blur();
-    if (editandoAhora()) { toast('Guarda o cierra antes lo que estás escribiendo'); return; }
+    if (editandoAhora(true)) { toast('Guarda o cierra antes lo que estás escribiendo'); return; }
     var e = Datos.estadoConexion();
     if (HOJA && (e.pendientes || e.enviando)) { toast('Aún se están guardando cambios. Prueba en unos segundos.'); return; }
     b.disabled = true; b.textContent = 'Actualizando…';
     // «reload» baja cada archivo de la red aunque el móvil tenga guardada una copia reciente
     Promise.all(['./', 'index.html', 'comun.css', 'styles.css', 'alergenos.js', 'datos-demo.js', 'datos.js', 'app.js', 'recetas.js', 'config.js'].map(function (f) { return bajar(f, 'reload'); })).then(function (l) {
       if (versionDe(l[l.length - 1]) !== verNueva) throw new Error('version');
-      if (editandoAhora()) { b.disabled = false; b.textContent = 'Actualizar'; return; }
+      if (editandoAhora(true)) { b.disabled = false; b.textContent = 'Actualizar'; return; }
       Datos.guardarAhora(); location.reload();
-    }).catch(function () { b.disabled = false; b.textContent = 'Actualizar'; toast('No se ha podido actualizar. Revisa la conexión y prueba otra vez.'); });
+    }).catch(function (x) { b.disabled = false; b.textContent = 'Actualizar'; toast(x && x.message === 'version' ? 'La versión nueva aún se está publicando. Prueba dentro de unos minutos.' : 'No se ha podido actualizar. Revisa la conexión y prueba otra vez.'); });
   };
 
   // =====================================================================
