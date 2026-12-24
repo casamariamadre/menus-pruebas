@@ -4370,6 +4370,7 @@
     var s = { fac: p.id, id: i ? i.id : 'nuevo', sel: i ? i.alergenos.slice() : [], tr: i && i.trazas ? i.trazas.slice() : [], fuente: '', off: '', prop: null, solo: null, tocado: null, manual: false, prAb: !i, detAb: !i, forzar: false };
     var cat = categorias().indexOf('Despensa') >= 0 ? 'Despensa' : categorias()[0];
     s.b = i ? { nombre: i.nombre, unidad: i.unidad, categoria: i.categoria, familia: i.familia || '', congelado: !!i.congelado, marca: '' } : { nombre: factura(p.id).nombre || '', unidad: 'g', categoria: cat, familia: '', congelado: false, marca: '' };
+    s.nom0 = s.b.nombre;
     s.al0 = JSON.stringify([ordenAl(s.sel), ordenAl(s.tr)]);
     // El formato que se actualiza: el de este proveedor; si el ingrediente aún no tiene proveedor, ese mismo; si no, uno nuevo
     var f = i ? formatosProv(i, p.id)[0] : null, h = i ? formatoHabitual(i) : null;
@@ -4397,7 +4398,7 @@
     var campo = function (id, t, v, ph, mas) { return '<label class="campo"><span>' + t + '</span><input class="entrada" id="' + id + '" value="' + esc(v) + '" placeholder="' + esc(ph || '') + '"' + (mas || '') + '></label>'; }, dec = ' inputmode="decimal" autocomplete="off"';
     var html = '<div class="guardar-fijo"><button class="btn" onclick="A.facGuardar()">' + (i ? 'Guardar y siguiente' : 'Crear y siguiente') + '</button><p class="error-txt" id="iErr" role="alert" hidden></p></div>' +
       '<div class="tarjeta fina fac-prov"><b>' + esc(p.nombre) + '</b><div class="sub">' + [telProv(p.telefono), 'Factura del ' + esc(fechaCorta(F.fecha))].filter(Boolean).join(' · ') + '</div></div>';
-    html += '<div class="tarjeta">' + (i ? '<h3 style="margin-top:0">' + esc(i.nombre) + '</h3>' : campo('iNom', 'Nombre', b.nombre, 'Merluza empanada congelada') + '<div id="iParec" class="sub peq"></div>' +
+    html += '<div class="tarjeta">' + campo('iNom', 'Nombre', b.nombre, 'Merluza empanada congelada') + '<div id="iParec" class="sub peq"></div>' + (i ? '' :
       '<label class="campo"><span>Unidad de las recetas</span></label><div class="chips" style="margin-bottom:12px">' + UNIDADES.map(function (u) { return '<button type="button" class="chip' + (b.unidad === u ? ' activo' : '') + '" onclick="A.unidadIng(\'' + u + '\')">' + u + '</button>'; }).join('') + '</div>');
     if (i && !suyos.length) html += '<p class="sub peq">' + (s.f0 ? 'Aún no tiene proveedor: al guardar será ' + esc(p.nombre) + '.' : 'Aún no se le compra a este proveedor: al guardar se añade. El habitual sigue siendo ' + esc(nombreProv(i.proveedor) || 'el mismo') + '.') + '</p>';
     if (suyos.length > 1 || (suyos.length && !s.f0)) html += '<label class="campo"><span>Qué presentación viene en la factura</span><select class="entrada" id="facFmt">' + suyos.map(function (f) { return '<option value="' + esc(f.id) + '"' + (s.f0 && s.f0.id === f.id ? ' selected' : '') + '>' + esc([f.presentacion || 'sin presentación', f.marca, f.precio ? euros(f.precio) : ''].filter(Boolean).join(' · ')) + '</option>'; }).join('') + '<option value=""' + (s.f0 ? '' : ' selected') + '>Otra distinta (se guarda aparte)</option></select></label>';
@@ -4421,7 +4422,13 @@
       if ($('#facForzar')) $('#facForzar').onchange = function () { s.forzar = this.checked; };
     }
     function parecidos() {
-      var d = $('#iParec'), l = d ? ingParecidos(b.nombre, '') : []; if (!d) return;
+      var d = $('#iParec'), l; if (!d) return;
+      if (i) {   // 0.17.1: nombre nuevo de uno que ya existe
+        var cambia = b.nombre.trim() && b.nombre.trim() !== i.nombre, u = usosIngrediente(i.id);
+        d.innerHTML = cambia ? '<div class="fac-ojo" style="margin:0 0 12px">Antes: «' + esc(i.nombre) + '». ' + (u ? 'Se usa en ' + plural(u, 'plato', 'platos') + ': el nombre cambiará también ahí. ' : '') + 'Si es otro producto, mejor crea uno nuevo.</div>' : '';
+        return;
+      }
+      l = ingParecidos(b.nombre, '');
       d.innerHTML = l.length ? '<div class="fac-ojo" style="margin:0 0 12px">⚠︎ Parecidos: ' + l.map(function (y) { return '<a href="#/factura/' + esc(p.id) + '/' + esc(y.id) + '">' + esc(y.nombre) + '</a>'; }).join(' · ') + '. Si es el mismo producto, tócalo en vez de crear otro.</div>' : '';
     }
     info(); parecidos();
@@ -4436,8 +4443,8 @@
     $('#facDet').ontoggle = function () { s.detAb = this.open; };
     if ($('#facFmt')) $('#facFmt').onchange = function () { var v = this.value; ponFormatoFac(s, suyos.filter(function (f) { return f.id === v; })[0]); repintaIng(s); };
     if ($('#facOtra')) $('#facOtra').onclick = function () { ponFormatoFac(s, null); repintaIng(s); $('#facPres').focus(); };
+    $('#iNom').oninput = function () { b.nombre = this.value; parecidos(); };
     if (!i) {
-      $('#iNom').oninput = function () { b.nombre = this.value; parecidos(); };
       $('#iNom').onchange = $('#facMarca').onchange = function () { trasToque(function () { alSolo(s); }); };
       cargarCatal().catch(function () {}); if (b.nombre) alSolo(s);
     }
@@ -4453,7 +4460,7 @@
     var F = estado.fact, x = s.x, b = s.b, mal = function (t, id) { var e = $('#iErr'); e.textContent = t; e.hidden = false; if (id && $(id)) $(id).focus(); };
     var precio = numFac(x.precio), cant = numFac(x.cant, true), i = s.id === 'nuevo' ? null : Datos.uno('ingredientes', s.id), pid = s.fac;
     if (s.id !== 'nuevo' && !i) { mal('Ese ingrediente ya no existe.'); return; }
-    if (!i && !b.nombre.trim()) { mal('Escribe el nombre.', '#iNom'); return; }
+    if (!b.nombre.trim()) { mal('Escribe el nombre.', '#iNom'); return; }
     if (isNaN(cant)) { mal('Revisa cuánto trae: solo números.', '#facCant'); return; }
     if (isNaN(precio)) { mal('Revisa el precio: solo números.', '#facPrecio'); return; }
     if (x.pres.trim() && !(cant > 0)) { mal('Pon cuánto trae la presentación.', '#facCant'); return; }
@@ -4461,7 +4468,7 @@
     precio = Math.round(precio * 100) / 100;
     if (x.precio.trim() && !(precio > 0)) { mal('El precio es menor de un céntimo: pon el de la presentación entera.', '#facPrecio'); return; }
     var lf = i ? formatosDe(i) : [], f = s.f0 ? lf.filter(function (y) { return y.id === s.f0.id; })[0] : null, antes = f ? f.precio : 0;
-    var viejo = facViejo(s) && !s.forzar, marcaMal = marcaNueva(s) && !viejo;
+    var nomAnt = i ? i.nombre : '', viejo = facViejo(s) && !s.forzar, marcaMal = marcaNueva(s) && !viejo;
     if (!f) { f = { id: idFormatoNuevo(lf), precio: 0, precioFecha: '', activo: true, habitual: !lf.length }; lf.push(f); }
     f.proveedor = pid; f.ref = x.ref.trim(); f.activo = true;
     if (!viejo) {
@@ -4471,7 +4478,8 @@
     var h = lf.filter(function (y) { return y.habitual; })[0] || lf[0];
     if (i) {   // lo que no se ha tocado, como esté ahora mismo en los datos
       if (JSON.stringify([ordenAl(s.sel), ordenAl(s.tr)]) === s.al0) { s.sel = i.alergenos.slice(); s.tr = (i.trazas || []).slice(); }
-      b.nombre = i.nombre; b.unidad = i.unidad; b.seccion = i.seccion; b.hojaNec = i.hojaNec;
+      if (b.nombre === s.nom0) b.nombre = i.nombre;
+      b.unidad = i.unidad; b.seccion = i.seccion; b.hojaNec = i.hojaNec;
     }
     b.proveedor = h.proveedor; b.presentacion = h.presentacion; b.cantPres = h.cantPres; b.precio = h.precio; b.marca = h.marca;
     s.fm = lf; s.precioFecha = h.precioFecha || '';
@@ -4479,7 +4487,7 @@
       var g = Datos.uno('ingredientes', id);
       if (marcaMal && g) { g.revisar = true; g.revEtiqueta = ''; Datos.poner('ingredientes', g); }
       F.hechos[pid + '|' + F.fecha + '|' + id] = { antes: antes, precio: f.precio }; F.q = ''; F.nombre = '';
-      toast('«' + b.nombre.trim() + '» ' + (i ? 'guardado' : 'creado') + (viejo ? ', sin cambiar el precio' : precio > 0 ? ': ' + euros(precio) + (antes && antes !== precio ? ' (antes ' + euros(antes) + ')' : '') : '') + (marcaMal ? '. Mira la etiqueta' : '') + '.');
+      toast('«' + b.nombre.trim() + '» ' + (i ? (nomAnt !== b.nombre.trim() ? '(antes «' + nomAnt + '») ' : '') + 'guardado' : 'creado') + (viejo ? ', sin cambiar el precio' : precio > 0 ? ': ' + euros(precio) + (antes && antes !== precio ? ' (antes ' + euros(antes) + ')' : '') : '') + (marcaMal ? '. Mira la etiqueta' : '') + '.');
       volver('/factura/' + pid);
     };
     guardarIng();
